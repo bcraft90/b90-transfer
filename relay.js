@@ -51,7 +51,7 @@ function putViaServer(session,index,encrypted,onProgress){return new Promise((re
 })}
 async function putDirect(session,index,data,onProgress){
  if(!session.tokens?.[index]||directDisabled)throw Error('Doğrudan depolama hazır değil');
- const {path,token}=session.tokens[index],sdk=await (blobImport??=import('./blob-client.js?v=3.3.0'));
+ const {path,token}=session.tokens[index],sdk=await (blobImport??=import('./blob-client.js?v=3.3.1'));
  const one=async access=>{const ctl=new AbortController();let timer,expire;
   const deadline=new Promise((_,reject)=>{expire=()=>{ctl.abort();reject(Error('Doğrudan bağlantı zaman aşımı'))}});
   // Upload progress may reach 100% before the storage responds. Never extend

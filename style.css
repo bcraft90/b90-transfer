@@ -112,3 +112,10 @@ body:not([data-view=transfer]) .intro,body.share-landing .intro{display:none}.sh
 .file-card label.file-pick:not(.drop):not(.check){display:grid;place-items:center;margin:0;width:36px;height:36px;border-radius:11px;top:8px;left:8px}
 .file-card .file-pick input{display:block}
 @media(max-width:760px){#page-library #zip{width:100%;min-height:44px;margin:0}#selectBar{display:grid;grid-template-columns:1fr auto;gap:3px 8px}#selectBar[hidden]{display:none}#resetSelection{grid-column:1/-1;justify-self:end;padding:0;font-size:11px}}
+.b90-logo{display:block;width:122px;height:auto;flex:none;object-fit:contain}
+.brand{gap:2px}.brand .b90-logo{margin-left:-13px}
+footer .b90-logo{width:84px;margin-left:-9px}
+:root[data-theme=light] .b90-logo{background:#0b0b0c;border-radius:10px;margin-left:0}
+:root[data-theme=light] .brand{gap:9px}
+@media(max-width:760px){.brand .b90-logo{width:93px;margin-left:-10px}.head-inner{gap:8px}.head-actions{min-width:0}.account-button{min-width:0}.brand-word{font-size:10px}}
+@media(max-width:410px){.brand-word{display:none}.brand .b90-logo{width:101px}}
