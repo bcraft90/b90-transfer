@@ -51,10 +51,14 @@ function putViaServer(session,index,encrypted,onProgress){return new Promise((re
 })}
 async function putDirect(session,index,data,onProgress){
  if(!session.tokens?.[index]||directDisabled)throw Error('Doğrudan depolama hazır değil');
- const {path,token}=session.tokens[index],sdk=await (blobImport??=import('./blob-client.js?v=3.1.0'));
- const one=async access=>{const ctl=new AbortController();let timer=setTimeout(()=>ctl.abort(),index===0?4500:12000);
-  try{return await sdk.put(path,new Blob([data],{type:'application/octet-stream'}),{token,access,contentType:'application/octet-stream',abortSignal:ctl.signal,onUploadProgress:e=>{clearTimeout(timer);timer=setTimeout(()=>ctl.abort(),45000);onProgress(e.loaded)}})}finally{clearTimeout(timer)}};
- try{await one(preferredAccess)}catch(e){if(/access|private|public|store/i.test(e.message||'')&&!/abort|network|fetch/i.test(e.message||'')){const opposite=preferredAccess==='public'?'private':'public';await one(opposite);preferredAccess=opposite}else throw e}try{sessionStorage.setItem('b90-blob-access',preferredAccess);sessionStorage.removeItem('b90-direct-retry')}catch{}
+ const {path,token}=session.tokens[index],sdk=await (blobImport??=import('./blob-client.js?v=3.1.1'));
+ const one=async access=>{const ctl=new AbortController();let timer,expire;
+  const deadline=new Promise((_,reject)=>{expire=()=>{ctl.abort();reject(Error('Doğrudan bağlantı zaman aşımı'))}});
+  // Upload progress may reach 100% before the storage responds. Never extend
+  // the tiny capability probe; bound the actual wait even if the SDK retries.
+  const wait=ms=>{clearTimeout(timer);timer=setTimeout(expire,ms)};wait(index===0?2500:12000);
+  try{return await Promise.race([deadline,sdk.put(path,new Blob([data],{type:'application/octet-stream'}),{token,access,contentType:'application/octet-stream',abortSignal:ctl.signal,onUploadProgress:e=>{if(index!==0&&!ctl.signal.aborted)wait(20000);if(!ctl.signal.aborted)onProgress(e.loaded)}})])}finally{clearTimeout(timer)}};
+ try{await one(preferredAccess)}catch(e){if(/access|private|public|store/i.test(e.message||'')&&!/abort|network|fetch|zaman aşımı/i.test(e.message||'')){const opposite=preferredAccess==='public'?'private':'public';await one(opposite);preferredAccess=opposite}else throw e}try{sessionStorage.setItem('b90-blob-access',preferredAccess);sessionStorage.removeItem('b90-direct-retry')}catch{}
 }
 async function putPart(session,i,encrypted,onProgress){
  if(session.tokens?.[i]&&!directDisabled)try{await putDirect(session,i,encrypted,onProgress);return}catch{directDisabled=true;try{sessionStorage.setItem('b90-direct-retry',String(Date.now()+5*60*1000))}catch{}onProgress(0)}
@@ -83,9 +87,14 @@ async function uploadShare(){
   update(true);
   // The small encrypted manifest doubles as a real connectivity probe: don't make
   // every data chunk wait for a blocked storage endpoint.
-  if(!d.done.has(0)){setInfo('Yükleme yolu hazırlanıyor…');await renewTokens(session,[0,...jobIds]);let encrypted=d.encrypted.get(0);if(!encrypted){encrypted=await seal(key,session.id,0,encoder.encode(JSON.stringify(manifest)));d.encrypted.set(0,encrypted)}await putPart(session,0,encrypted,()=>{});d.done.add(0);d.encrypted.delete(0)}
+  let manifestTask=Promise.resolve();if(!d.done.has(0)){setInfo('Yükleme yolu hazırlanıyor…');await renewTokens(session,[0,...jobIds]);let encrypted=d.encrypted.get(0);if(!encrypted){encrypted=await seal(key,session.id,0,encoder.encode(JSON.stringify(manifest)));d.encrypted.set(0,encrypted)}
+   const completeManifest=()=>{d.done.add(0);d.encrypted.delete(0)};
+   if(session.tokens?.[0]&&!directDisabled)try{await putDirect(session,0,encrypted,()=>{});completeManifest()}catch{directDisabled=true;try{sessionStorage.setItem('b90-direct-retry',String(Date.now()+5*60*1000))}catch{}}
+   // In fallback mode send the manifest together with the data, not before it.
+   if(!d.done.has(0))manifestTask=putPart(session,0,encrypted,()=>{}).then(completeManifest).catch(e=>{failed=e})
+  }
   async function worker(){while(!paused&&!failed&&cursor<jobIds.length){const i=jobIds[cursor++],size=sizeOf(i);try{await renewTokens(session,jobIds.filter(x=>!d.done.has(x)));let encrypted=d.encrypted.get(i);if(!encrypted){encrypted=await seal(key,session.id,i,await blob.slice((i-1)*chunk,(i-1)*chunk+size).arrayBuffer());d.encrypted.set(i,encrypted)}await putPart(session,i,encrypted,n=>{current.set(i,Math.min(size,n));update()});current.delete(i);d.done.add(i);d.encrypted.delete(i);update()}catch(e){current.delete(i);failed=e}}}
-  await Promise.all(Array.from({length:Math.min(parallelism(),jobIds.length)},worker));
+  await Promise.all([manifestTask,...Array.from({length:Math.min(parallelism(),jobIds.length)},worker)]);
   if(failed)throw failed;if(paused)throw Error('Aktarım duraklatıldı');
   setInfo('Bağlantı hazırlanıyor…');
   await relayFetch('finish',{method:'POST',token:session.upload,body:{...(session.account?{secret}:{}),title:files.length===1?cleanName(files[0].f.name):files.length+' dosya',count:files.length}});
@@ -107,7 +116,7 @@ async function openShare(s){
  try{
   const share=toShare(s),key=await relayKey(share.secret),encrypted=await relayFetch('part',{token:share.read,index:0,raw:true});
   const m=validateManifest(JSON.parse(relayDecoder.decode(await unseal(key,share.id,0,encrypted))),share);
-  relayReceive={...share,key,manifest:m,urls:null};const incoming=relayReceive;incoming.linkPromise=relayFetch('links',{token:share.read}).then(async r=>{incoming.urls=r.urls||{};if(incoming.urls[0])try{await fetchPartBytes(incoming,0,()=>{})}catch{incoming.cdnFailed=true}}).catch(()=>{incoming.urls={}});page('transfer');$('receiveTitle').textContent='Dosyalar hazır';$('receiveSummary').textContent=m.files.length+' dosya · '+fmt(m.size);
+  relayReceive={...share,key,manifest:m,urls:null};const incoming=relayReceive;incoming.linkPromise=relayFetch('links',{token:share.read}).then(async r=>{incoming.urls=r.urls||{};if(incoming.urls[0])try{await fetchPartBytes(incoming,0,()=>{},true)}catch{incoming.cdnFailed=true}}).catch(()=>{incoming.urls={}});page('transfer');$('receiveTitle').textContent='Dosyalar hazır';$('receiveSummary').textContent=m.files.length+' dosya · '+fmt(m.size);
   for(const f of m.files){const row=element('div','list-row'),body=element('div');body.append(element('strong','',cleanName(f.name)),element('small','',fmt(f.size)));row.append(body);$('receiveList').append(row)}
   $('receiveDownload').disabled=false;$('receiveInfo').textContent='Dosyalar bu cihazda çözülecek. İstersen sonra arşivinden indirebilirsin.';$('receiveResult').scrollIntoView({behavior:'smooth',block:'nearest'});
  }catch(e){relayReceive=null;$('receiveTitle').textContent='Bağlantı açılamadı';$('receiveInfo').textContent=relayError(e);notify(relayError(e))}
@@ -123,13 +132,13 @@ async function saveToArchive(meta,blob,share,i){
 }
 // Direct CDN URLs contain only encrypted bytes. The private-store fallback never
 // exposes the store credential. Bound the wait for blocked CDN/CORS requests.
-async function fetchPartBytes(share,i,onBytes){
- const url=share.urls?.[i];const load=async(direct)=>{const ctl=new AbortController();let timer=setTimeout(()=>ctl.abort(),direct?4500:30000);
+async function fetchPartBytes(share,i,onBytes,probe=false){
+ const url=share.urls?.[i];const load=async(direct)=>{const ctl=new AbortController();let timer=setTimeout(()=>ctl.abort(),direct?(probe?2200:4500):30000);
   try{const r=await fetch(direct?url:relayEndpoint('part',i),{headers:direct?{}:{Authorization:'Bearer '+share.read},cache:direct?'default':'no-store',credentials:direct?'omit':'same-origin',signal:ctl.signal,referrerPolicy:'no-referrer'});if(!r.ok)throw Object.assign(Error('Dosya parçası alınamadı ('+r.status+')'),{status:r.status});clearTimeout(timer);timer=setTimeout(()=>ctl.abort(),60000);
    if(!r.body?.getReader)return await r.arrayBuffer();const reader=r.body.getReader(),chunks=[];let n=0;while(true){const {done,value}=await reader.read();if(done)break;n+=value.byteLength;if(n>share.chunk+28&&i!==0||i===0&&n>65564)throw Error('Geçersiz parça boyutu');chunks.push(value);onBytes?.(n);clearTimeout(timer);timer=setTimeout(()=>ctl.abort(),60000)}const out=new Uint8Array(n);let off=0;for(const c of chunks){out.set(c,off);off+=c.byteLength}return out.buffer
   }finally{clearTimeout(timer)}};
- if(url&&!share.cdnFailed)try{return await load(true)}catch{share.cdnFailed=true;onBytes?.(0)}
- return load(false)
+ if(url&&!share.cdnFailed)try{return await load(true)}catch{share.cdnFailed=true;onBytes?.(0);if(probe)throw Error('CDN erişilemiyor')}
+ if(probe)return null;return load(false)
 }
 async function tempPart(key,i,b){const d=await db(),tx=d.transaction('blocks','readwrite'),end=complete(tx);tx.objectStore('blocks').put({key,offset:i,data:new Blob([b])});await end}
 async function tempRead(key){const d=await db();return result(d.transaction('blocks').objectStore('blocks').getAll(IDBKeyRange.bound([key,0],[key,Number.MAX_SAFE_INTEGER])))}
@@ -151,7 +160,7 @@ async function receiveAll(){
   // On supported desktop browsers, large single files stream directly to disk.
   if(share.size>=100*RELAY_MIB&&share.manifest.files.length===1&&window.showSaveFilePicker){try{const handle=await window.showSaveFilePicker({suggestedName:cleanName(share.manifest.files[0].name)});writer=await handle.createWritable()}catch(e){if(e.name==='AbortError')throw Error('İndirme iptal edildi')}}
   if(!writer&&share.size>=100*RELAY_MIB&&storageOK)cacheKey='relay-tmp:'+Date.now()+':'+random(8);
-  if(share.linkPromise)await share.linkPromise;else if(!share.urls){try{share.urls=(await relayFetch('links',{token:share.read})).urls||{}}catch{share.urls={}}}
+  if(share.linkPromise)await Promise.race([share.linkPromise,sleep(1500)]);else if(!share.urls){try{share.urls=(await relayFetch('links',{token:share.read})).urls||{}}catch{share.urls={}}}
   const parts=[],current=new Map();let done=0;progress(0,share.size,true);
   let lastPaint=0;const update=()=>{const now=performance.now();if(now-lastPaint<100)return;lastPaint=now;const n=Math.min(share.size,done+[...current.values()].reduce((s,x)=>s+x,0));progress(n,share.size);$('receiveInfo').textContent='İndiriliyor · '+fmt(n)+' / '+fmt(share.size);setInfo('Şifreli dosyalar alınıyor…')};
   let next=1,failed=null;const count=Math.ceil(share.size/share.chunk);

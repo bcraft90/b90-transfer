@@ -1,4 +1,4 @@
-# B90 Transfer 3.1
+# B90 Transfer 3.1.1
 Açık/koyu cam efektli B90 arayüzü, dört otomatik dönüşümlü widget ve SVG ikonlar. Üst widget gerçek aktarım sırasında ilerleme ve hızı gösterir; örnek görünüm etiketlidir. Hareket azaltma ayarına uyulur. Fotoğraf, video ve belgeleri paylaşım bağlantısı ya da QR ile gönderin.
 
 ## Paylaşım ve hesap
@@ -8,7 +8,7 @@ Açık/koyu cam efektli B90 arayüzü, dört otomatik dönüşümlü widget ve S
 - Dosyalar tarayıcıda AES-GCM ile şifrelenir. Misafir anahtarı URL fragment'inde kalır; hesap bağlantısı ve anahtarı şifreli hesap kaydında saklanır. Linki bilen kişi erişebilir. Şifreli bloblar TTL ile silinir.
 
 ## Hız ve büyük dosyalar
-- Yeni protokol 4 MiB parça, masaüstünde 6 ve mobilde 4 paralel işçi. Önce küçük şifreli manifest ile doğrudan Blob istemci yükleme yolu denenir; engellenirse sunucu yolu. Kısa ömürlü, tek yol/boyut ile sınırlı token'lar uzun aktarımlarda yenilenebilir. 3 MiB kullanan eski v2.1 ve v3.0 bağlantılar okunmaya devam eder.
+- Yeni protokol 4 MiB parça, masaüstünde 6 ve mobilde 4 paralel işçi. Önce küçük şifreli manifest ile doğrudan Blob istemci yükleme yolu denenir; 2,5 saniyede cevap alınmazsa sunucu yolunda manifest ve veri paralel yüklenir. Kısa ömürlü, tek yol/boyut ile sınırlı token'lar uzun aktarımlarda yenilenebilir. 3 MiB kullanan eski v2.1 ve v3.0 bağlantılar okunmaya devam eder.
 - Herkese açık Blob deposunda, imzalı paylaşım bağlantısının yetkilendirdiği şifreli parçalar CDN üzerinden doğrudan alınabilir. Özel depo veya CORS/ağ engelinde aynı-origin API güvenli geri dönüş sağlar. Gerçek hız ağ, cihaz ve depolama bölgesine bağlıdır.
 - Büyük tek dosya File System Access API destekli masaüstü tarayıcıda doğrudan diske yazılabilir. Diğer tarayıcılarda 100 MiB üzeri indirilen parçalar geçici IndexedDB'de tutulur, özellik yoksa Blob belleğine geri döner. Büyük dosyalar otomatik yerel arşive kopyalanmaz. Büyük ZIP arşivleri talep üzerine oluşturulur (STORE; Blob referansları ve parça CRC32). İndirme tamamlandığında tarayıcı indirmesi denenir; engellendiğinde tekrar indir düğmesi kullanılabilir.
 - WebRTC cihaz aktarımı, SHA-256, IndexedDB, 4 GiB uygulama sınırı ve devam etme. Kısıtlı ağlarda bağlantı garantisi yok.
