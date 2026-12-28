@@ -1,8 +1,8 @@
 'use strict';
 const $=id=>document.getElementById(id), encoder=new TextEncoder(), BLOCK=512*1024, MAX_FILE=4*1024**3, MAX_ZIP=500*1024**2;
-const WIRE_BLOCK=192*1024;
-function toWire64(buffer){const a=new Uint8Array(buffer);let s='';for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192));return btoa(s)}
-async function fromWire(d){if(typeof d.data64==='string'){if(d.data64.length>Math.ceil(BLOCK/3)*4||!/^[A-Za-z0-9+/]*={0,2}$/.test(d.data64))throw Error('Geçersiz veri parçası');const raw=atob(d.data64),a=new Uint8Array(raw.length);for(let i=0;i<a.length;i++)a[i]=raw.charCodeAt(i);return a.buffer}if(d.data instanceof ArrayBuffer)return d.data;if(ArrayBuffer.isView(d.data))return d.data.buffer.slice(d.data.byteOffset,d.data.byteOffset+d.data.byteLength);if(d.data instanceof Blob)return d.data.arrayBuffer();throw Error('Geçersiz veri parçası')}
+const WIRE_BLOCK=192*1024, FAST_BLOCK=1024*1024, FAST_WINDOW=4;
+function toWire64(buffer){const a=new Uint8Array(buffer);if(typeof a.toBase64==='function')return a.toBase64();let s='';for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192));return btoa(s)}
+async function fromWire(d,max=BLOCK){if(typeof d.data64==='string'){if(d.data64.length>Math.ceil(max/3)*4||!/^[A-Za-z0-9+/]*={0,2}$/.test(d.data64))throw Error('Geçersiz veri parçası');if(typeof Uint8Array.fromBase64==='function')return Uint8Array.fromBase64(d.data64).buffer;const raw=atob(d.data64),a=new Uint8Array(raw.length);for(let i=0;i<a.length;i++)a[i]=raw.charCodeAt(i);return a.buffer}if(d.data instanceof ArrayBuffer)return d.data;if(ArrayBuffer.isView(d.data))return d.data.buffer.slice(d.data.byteOffset,d.data.byteOffset+d.data.byteLength);if(d.data instanceof Blob)return d.data.arrayBuffer();throw Error('Geçersiz veri parçası')}
 const sleep=ms=>new Promise(r=>setTimeout(r,ms)), bytes=n=>new Uint8Array(n), hex=b=>Array.from(new Uint8Array(b),v=>v.toString(16).padStart(2,'0')).join('');
 const random=n=>hex(crypto.getRandomValues(bytes(n))), digest=async b=>hex(await crypto.subtle.digest('SHA-256',b));
 const fmt=n=>!Number.isFinite(n)?'—':n<1024?n+' B':n<1024**2?(n/1024).toFixed(1)+' KB':n<1024**3?(n/1024**2).toFixed(1)+' MB':(n/1024**3).toFixed(2)+' GB';
@@ -23,7 +23,31 @@ function page(p){document.body.dataset.view=p;for(const el of document.querySele
 let transferMode='link';
 function refresh(){const shareRunning=typeof relayBusy!=='undefined'&&relayBusy;const direct=transferMode==='direct'&&approved;$('receive').disabled=!peer?.open||pairing||approved;$('send').disabled=busy||shareRunning||!queue.length;window.iconLabel($('send'),direct?'transfer':'link',direct?((paused?'Kaldığın yerden devam et':'Tümünü gönder')+' ('+queue.length+')'):'Paylaşım bağlantısı oluştur'+(queue.length?' ('+queue.length+')':''));$('sendHelp').textContent=direct?'Cihaz bağlı. Dosyalar doğrudan aktarılacak.':(transferMode==='direct'?'Önce diğer cihazla QR üzerinden bağlan.':(window.b90Account?'750 MB / paylaşım · 7 gün geçerli':'500 MB / paylaşım · 24 saat geçerli'));$('send').disabled=busy||shareRunning||!queue.length||(transferMode==='direct'&&!approved);$('pause').hidden=!busy;$('clearQueue').disabled=busy||!queue.length;$('files').disabled=busy;$('convert').disabled=busy;$('folder').disabled=busy;$('disconnect').hidden=!link;$('connect').disabled=shareRunning}
 function setInfo(s){$('info').textContent=s;$('transferPanel').hidden=false}
-function progress(done,total,reset=false){$('transferPanel').hidden=false;const now=performance.now();if(reset){startTime=previousTick=now;previousBytes=done;speed=0}if(now-previousTick>=300){const instantaneous=Math.max(0,done-previousBytes)*1000/(now-previousTick);speed=speed?speed*.65+instantaneous*.35:instantaneous;previousBytes=done;previousTick=now}const pct=total?Math.min(100,Math.round(done/total*100)):0;$('progress').value=pct;$('percent').textContent=pct+'%';$('bytes').textContent=fmt(done)+' / '+fmt(total);$('speed').textContent=speed>0?fmt(speed)+'/sn':'—';$('eta').textContent=pct>=100?'0 sn':speed>0?timeFmt((total-done)/speed):'—'}
+function speedLabel(n){return n>=1e6?(n/1e6).toLocaleString('tr-TR',{maximumFractionDigits:1})+' MB/sn':n>=1000?(n/1000).toLocaleString('tr-TR',{maximumFractionDigits:1})+' KB/sn':Math.round(n)+' B/sn'}
+let transferBase=0;
+function progress(done,total,reset=false,finished=false){
+ $('transferPanel').hidden=false;const now=performance.now();
+ if(reset){startTime=previousTick=now;previousBytes=done;transferBase=done;speed=0;clearCompletion()}
+ if(done<previousBytes){previousBytes=done;previousTick=now}
+ if(now-previousTick>=300){const instantaneous=Math.max(0,done-previousBytes)*1000/(now-previousTick);speed=speed?speed*.5+instantaneous*.5:instantaneous;previousBytes=done;previousTick=now}
+ if(finished&&now>startTime&&done>transferBase)speed=(done-transferBase)*1000/Math.max(1,now-startTime);
+ // Only 100% after the final integrity/storage check, never through rounding.
+ const pct=finished?100:total?Math.min(99,Math.floor(done/total*100)):0;
+ $('progress').value=pct;$('percent').textContent=pct+'%';$('bytes').textContent=fmt(done)+' / '+fmt(total);
+ $('speed').textContent=speed>0?speedLabel(speed):'—';$('speedMbps').textContent=speed>0?(speed*8/1e6).toLocaleString('tr-TR',{maximumFractionDigits:1})+' Mbps':'';
+ $('speedLabel').textContent=finished?'Ortalama hız':'Anlık hız';
+ $('eta').textContent=finished?'0 sn':speed>0?timeFmt((total-done)/speed):'—';
+ $('transferPanel').classList.toggle('transfer-done',finished);
+}
+let completionAction=null;
+function clearCompletion(){completionAction=null;$('transferComplete').hidden=true}
+function showCompletion(title,detail,action,label='Dosyayı indir',secondary=null,secondaryLabel='Gelenler'){
+ completionAction=action;$('completeName').textContent=title;$('completeName').title=title;$('completeDetail').textContent=detail;
+ window.iconLabel($('completeDownload'),'download',label);$('completeDownload').disabled=false;$('completeDownload').hidden=!action;
+ $('completeSecondary').hidden=!secondary;if(secondary){window.iconLabel($('completeSecondary'),'folder',secondaryLabel);$('completeSecondary').onclick=secondary}
+ $('transferComplete').hidden=false;
+}
+$('completeDownload').onclick=async()=>{if(!completionAction)return;const act=completionAction;const button=$('completeDownload'),label=button.textContent;button.disabled=true;window.iconLabel(button,'download','Hazırlanıyor…');try{await act()}catch(e){notify(e.message||'İndirme başarısız')}finally{if(completionAction===act){button.disabled=false;window.iconLabel(button,'download',label.trim())}}};
 function db(){if(!dbPromise)dbPromise=new Promise((resolve,reject)=>{const req=indexedDB.open('B90Transfer2',1);req.onupgradeneeded=()=>{const d=req.result;d.createObjectStore('files',{keyPath:'key'});d.createObjectStore('blocks',{keyPath:['key','offset']})};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);req.onblocked=()=>reject(Error('Depolama başka sekmede kilitli'))});return dbPromise}
 function result(req){return new Promise((r,j)=>{req.onsuccess=()=>r(req.result);req.onerror=()=>j(req.error)})}
 function complete(tx){return new Promise((r,j)=>{tx.oncomplete=r;tx.onabort=tx.onerror=()=>j(tx.error||Error('Depolama hatası'))})}
@@ -59,13 +83,13 @@ function attach(c,initiator,secret,isTrusted=false){
  status('Cihazla bağlantı kuruluyor…');$('network').textContent='Diğer cihazı açık tut. Bağlantı kurulamazsa paylaşım bağlantısını kullan.';renderTrusted();connectDeadline=setTimeout(()=>{if(link===c&&!c.open){disconnect(true);status('Doğrudan bağlantı kurulamadı','bad');$('network').textContent='Paylaşım bağlantısı oluşturarak gönderebilirsin.';notify('Doğrudan bağlantı kurulamadı. Paylaşım bağlantısını kullan.')}},18000);const timeout=setTimeout(()=>{if(link===c&&!approved){notify('Eşleştirme tamamlanmadı. Paylaşım bağlantısını kullan.');disconnect(true)}},80000);
  const fail=m=>{if(link!==c)return;clearTimeout(timeout);notify(m);disconnect(true)};
  const ready=()=>{if(link!==c||epoch!==handshakeEpoch)return;clearTimeout(timeout);clearTimeout(connectDeadline);approved=true;pairing=false;connectedName=remoteName;if(keep)rememberDevice(c.peer,remoteName,shared);invalidateInvite();status(remoteName+' bağlandı','good');$('network').textContent='Şifreli WebRTC bağlantısı';renderTrusted();startStats(c);if(paused&&queue.length)setInfo('Bağlantı geri geldi. Devam etmek için gönder butonuna bas.');};
- c.on('open',()=>{clearTimeout(connectDeadline);status('Bağlantı onayı bekleniyor…');try{wire(c,{kind:'hello',v:2,nonce,name,wireFormat:'base64-v1'})}catch(e){fail(e.message)}});
+ c.on('open',()=>{clearTimeout(connectDeadline);status('Bağlantı onayı bekleniyor…');try{wire(c,{kind:'hello',v:2,nonce,name,wireFormat:'base64-v1',fastBatch:1})}catch(e){fail(e.message)}});
  c.on('close',()=>{clearTimeout(timeout);if(link===c){notify('Cihaz bağlantısı kesildi');disconnect(false)}});c.on('error',e=>{clearTimeout(timeout);if(link===c){notify('Bağlantı hatası: '+(e.message||e));disconnect(false)}});
  c.on('data',d=>{chain=chain.then(async()=>{
   if(link!==c||epoch!==handshakeEpoch||!d||typeof d!=='object')return;
   if(approved){await handleData(c,d);return}
   if(d.kind==='hello'&&stage==='hello'&&d.v===2&&/^[a-f0-9]{32}$/.test(d.nonce)){
-    c.b90Base64=d.wireFormat==='base64-v1';remoteNonce=d.nonce;remoteName=cleanName(d.name,40);stage='proof';
+    c.b90Base64=d.wireFormat==='base64-v1';c.b90Fast=d.fastBatch===1;remoteNonce=d.nonce;remoteName=cleanName(d.name,40);stage='proof';
     if(initiator)wire(c,{kind:'proof',mac:await proof(shared,id,c.peer,nonce,remoteNonce)});
   }else if(d.kind==='proof'&&stage==='proof'&&typeof d.mac==='string'){
     if(initiator){if(d.mac!==await proof(shared,c.peer,id,remoteNonce,nonce))return fail('Cihaz kimliği doğrulanamadı');keep=d.remember===true;wire(c,{kind:'ready'});ready()}
@@ -103,19 +127,19 @@ async function handleData(c,d){
    if(!validMeta(d.meta))throw Error('Geçersiz dosya veya 4 GB sınırı aşıldı');const m=d.meta,key=fileKey(c.peer,m.fid);
    let rec=await readRecord(key);if(rec&&(rec.size!==m.size||rec.name!==cleanName(m.name)||rec.folder!==cleanName(m.folder,60)))throw Error('Dosya bilgisi uyuşmuyor');
    if(!rec){rec={key,fid:m.fid,name:cleanName(m.name),type:String(m.type||'').slice(0,100),size:m.size,folder:cleanName(m.folder,60),offset:0,finished:false,updated:Date.now(),device:connectedName};await saveRecord(rec)}
-   setInfo(rec.name+' alınıyor');if(!busy)progress(rec.offset,rec.size,true);answer(true,{offset:rec.offset,finished:rec.finished})
-  }else if(d.kind==='block'){
-   const data=await fromWire(d);if(!/^[a-f0-9]{64}$/.test(d.fid)||!Number.isSafeInteger(d.offset)||data.byteLength<1||data.byteLength>BLOCK)throw Error('Geçersiz veri parçası');
-   const rec=await readRecord(fileKey(c.peer,d.fid));if(!rec||rec.finished||d.offset!==rec.offset||d.offset+data.byteLength>rec.size)throw Error('Parça sırası uyuşmuyor');
-   if(await digest(data)!==d.hash)throw Error('Parça doğrulanamadı');await saveBlock(rec,d.offset,data);const offset=d.offset+data.byteLength;if(!busy)progress(offset,rec.size);answer(true,{offset})
+   c.b90Incoming=rec;setInfo(rec.name+' alınıyor');if(!busy)progress(rec.offset,rec.size,true);answer(true,{offset:rec.offset,finished:rec.finished})
+  }else if(d.kind==='block'||d.kind==='batch'){
+   const fast=d.kind==='batch';if(fast&&!c.b90Fast)throw Error('Desteklenmeyen aktarım modu');const max=fast?FAST_BLOCK:BLOCK;const data=await fromWire(d,max);if(!/^[a-f0-9]{64}$/.test(d.fid)||!Number.isSafeInteger(d.offset)||data.byteLength<1||data.byteLength>max)throw Error('Geçersiz veri parçası');
+   const key=fileKey(c.peer,d.fid),rec=c.b90Incoming?.key===key?c.b90Incoming:await readRecord(key);if(!rec||rec.finished||d.offset!==rec.offset||d.offset+data.byteLength>rec.size)throw Error('Parça sırası uyuşmuyor');
+   if(await digest(data)!==d.hash)throw Error('Parça doğrulanamadı');await saveBlock(rec,d.offset,data);const offset=d.offset+data.byteLength;rec.offset=offset;c.b90Incoming=rec;if(!busy)progress(offset,rec.size);answer(true,{offset})
   }else if(d.kind==='finish'){
    const rec=await readRecord(fileKey(c.peer,d.fid));if(!rec||rec.offset!==rec.size)throw Error('Dosya eksik');
    if(!rec.finished){rec.finished=true;rec.updated=Date.now();await saveRecord(rec);log('in',rec.name,rec.size,rec.folder,rec.device)}
-   answer(true,{finished:true});if(!busy){progress(rec.size,rec.size);setInfo(rec.name+' alındı ve kaydedildi')}await refreshLibrary()
+   c.b90Incoming=null;answer(true,{finished:true});if(!busy){showCompletion(rec.name,fmt(rec.size)+' · İndirmeye hazır',()=>download(rec),'Dosyayı indir',()=>page('library'));setInfo(rec.name+' alındı ve kaydedildi');progress(rec.size,rec.size,false,true)}await refreshLibrary()
   }else throw Error('Bilinmeyen aktarım komutu')
  }catch(e){try{answer(false,null,e.name==='QuotaExceededError'?'Alıcı depolama kotası dolu':e.message)}catch{}}
 }
-function renderQueue(){selectedUrls.forEach(URL.revokeObjectURL);selectedUrls=[];$('preview').replaceChildren();const total=queue.reduce((s,x)=>s+x.size,0);$('selection').textContent=queue.length?queue.length+' dosya · '+fmt(total):'Dosya seçilmedi';for(const f of queue.slice(0,16)){const tile=element('div','preview-tile');if(f.type.startsWith('image/')&&!/\.hei[cf]$/i.test(f.name)){const img=element('img');img.alt=f.name;img.src=URL.createObjectURL(f);selectedUrls.push(img.src);img.onerror=()=>img.replaceWith(element('span','',f.name));tile.append(img)}else tile.append(element('span','',f.name));const remove=btn('×','',()=>{if(!busy){queue=queue.filter(x=>x!==f);renderQueue()}});remove.setAttribute('aria-label',f.name+' kaldır');tile.append(remove);$('preview').append(tile)}if(queue.length>16)$('preview').append(element('div','preview-tile','+'+(queue.length-16)));refresh()}
+function renderQueue(){selectedUrls.forEach(URL.revokeObjectURL);selectedUrls=[];$('preview').replaceChildren();const total=queue.reduce((s,x)=>s+x.size,0);$('selection').textContent=queue.length?queue.length+' dosya · '+fmt(total):'Dosya seçilmedi';for(const f of queue.slice(0,16)){const tile=element('div','preview-tile');if(f.type.startsWith('image/')&&!/\.hei[cf]$/i.test(f.name)){const img=element('img');img.alt=f.name;img.src=URL.createObjectURL(f);selectedUrls.push(img.src);img.onerror=()=>img.replaceWith(element('span','',f.name));tile.append(img)}else{const item=element('div','preview-file');item.append(window.uiIcon(fileKind(f)[0]),element('span','',f.name));item.title=f.name;tile.append(item)}const remove=btn('×','',()=>{if(!busy){queue=queue.filter(x=>x!==f);renderQueue()}});remove.setAttribute('aria-label',f.name+' kaldır');tile.append(remove);$('preview').append(tile)}if(queue.length>16)$('preview').append(element('div','preview-tile','+'+(queue.length-16)));refresh()}
 function addFiles(files){if(busy)return;let list=[...files];const known=new Set(queue.map(f=>f.name+'|'+f.size+'|'+f.lastModified));for(const f of list){const k=f.name+'|'+f.size+'|'+f.lastModified;if(!known.has(k)){queue.push(f);known.add(k)}}paused=false;renderQueue()}
 function folderOf(f){return $('folder').value==='auto'?((f.type||'').startsWith('image/')||/\.(heic|heif|jpe?g|png|webp)$/i.test(f.name)?'Fotoğraflar':(f.type||'').startsWith('video/')?'Videolar':/\.(pdf|docx?|xlsx?|pptx?|txt)$/i.test(f.name)?'Belgeler':'Diğer'):$('folder').value}
 let heicPromise;
@@ -124,6 +148,26 @@ const converted=new WeakMap();
 async function convertIfNeeded(f){if(!$('convert').checked||!(/\.hei[cf]$/i.test(f.name)||/^image\/hei[cf]/i.test(f.type)))return f;if(converted.has(f))return converted.get(f);setInfo(f.name+' JPG formatına dönüştürülüyor…');const heic=await loadHeic(),output=await heic({blob:f,toType:'image/jpeg',quality:.94});const blob=Array.isArray(output)?output[0]:output;if(!blob?.size)throw Error('HEIC dönüştürülemedi');const resultFile=new File([blob],f.name.replace(/\.[^.]+$/,'.jpg'),{type:'image/jpeg',lastModified:f.lastModified});converted.set(f,resultFile);return resultFile}
 const fingerprintCache=new WeakMap();
 async function fingerprint(f,folder){let saved=fingerprintCache.get(f);if(!saved){const hashes=[];for(let p=0;p<f.size;p+=BLOCK){if(paused)throw Error('Aktarım duraklatıldı');hashes.push(await digest(await f.slice(p,p+BLOCK).arrayBuffer()));if(p%(32*BLOCK)===0)setInfo(f.name+' · Dosya kimliği doğrulanıyor '+Math.round(100*p/Math.max(1,f.size))+'%')}saved=await digest(encoder.encode(hashes.join('')));fingerprintCache.set(f,saved)}return digest(encoder.encode(JSON.stringify([f.name,f.size,f.lastModified,folder,saved])))}
+async function sendFast(c,f,fid,offset,onAck){
+ let planned=offset,acked=offset;const pool=[];const interrupted=()=>paused||!approved||link!==c;
+ async function waitFirst(){const task=pool.shift(),result=await task.promise;if(!result.ok)throw result.error;if(result.value?.offset!==task.end)throw Error('Aktarım parçası onaylanmadı');acked=task.end;onAck(task.end-task.start)}
+ try{
+  while(planned<f.size||pool.length){
+   while(planned<f.size&&pool.length<FAST_WINDOW&&!interrupted()){
+    while(c.dataChannel?.bufferedAmount>4*1024**2&&!interrupted())await sleep(15);
+    if(interrupted())break;
+    const start=planned,data=await f.slice(start,start+FAST_BLOCK).arrayBuffer(),hash=await digest(data);
+    if(interrupted())break;
+    planned=start+data.byteLength;
+    // Acknowledgements represent verified and committed receiver bytes.
+    const promise=rpc(c,'batch',{fid,offset:start,data64:toWire64(data),hash}).then(value=>({ok:true,value}),error=>({ok:false,error}));
+    pool.push({start,end:planned,promise})
+   }
+   if(pool.length)await waitFirst();else if(interrupted())break;
+  }
+  if(interrupted()||acked!==f.size)throw Error('Aktarım duraklatıldı veya bağlantı kesildi');
+ }finally{await Promise.all(pool.map(x=>x.promise))}
+}
 async function sendAll(){if(busy||!approved||!queue.length)return;busy=true;paused=false;refresh();const c=link;let completed=0;let remaining=[...queue];try{
  const files=[];for(const raw of remaining){if(paused)throw Error('Aktarım duraklatıldı');if(raw.size>MAX_FILE)throw Error(raw.name+' 4 GB sınırını aşıyor');const f=await convertIfNeeded(raw);files.push({raw,f,folder:folderOf(f)})}
  const total=files.reduce((s,x)=>s+x.f.size,0);let done=0;progress(0,total,true);
@@ -131,8 +175,13 @@ async function sendAll(){if(busy||!approved||!queue.length)return;busy=true;paus
   if(paused||!approved||link!==c)throw Error('Aktarım duraklatıldı veya bağlantı kesildi');
   const fid=await fingerprint(f,folder);setInfo(f.name+' · '+(completed+1)+'/'+files.length);
   let response=await rpc(c,'prepare',{meta:{fid,name:f.name,type:f.type,size:f.size,folder}});
-  let offset=response?.offset;if(!Number.isSafeInteger(offset)||offset<0||offset>f.size||(response.finished&&offset!==f.size))throw Error('Alıcı geçersiz konum döndürdü');done+=offset;progress(done,total);
+  let offset=response?.offset;if(!Number.isSafeInteger(offset)||offset<0||offset>f.size||(response.finished&&offset!==f.size))throw Error('Alıcı geçersiz konum döndürdü');done+=offset;transferBase+=offset;previousBytes+=offset;progress(done,total);
   if(!response.finished){
+   if(c.b90Fast&&c.b90FastSend!==false){
+     let acknowledged=offset;
+     try{await sendFast(c,f,fid,offset,n=>{acknowledged+=n;done+=n;progress(done,total)});offset=acknowledged}
+     catch(e){if(paused||!approved||link!==c)throw e;c.b90FastSend=false;setInfo('Uyumlu aktarım yoluna geçiliyor…');const resume=await rpc(c,'prepare',{meta:{fid,name:f.name,type:f.type,size:f.size,folder}});if(!Number.isSafeInteger(resume?.offset)||resume.offset<acknowledged||resume.offset>f.size)throw e;done+=resume.offset-acknowledged;offset=resume.offset;progress(done,total)}
+   }
    while(offset<f.size){if(paused||!approved||link!==c)throw Error('Aktarım duraklatıldı veya bağlantı kesildi');while(c.dataChannel?.bufferedAmount>2*1024**2){if(!approved||paused||link!==c)throw Error('Bağlantı kesildi/duraklatıldı');await sleep(30)}
     const data=await f.slice(offset,offset+(c.b90Base64?WIRE_BLOCK:BLOCK)).arrayBuffer(),hash=await digest(data),ans=await rpc(c,'block',{fid,offset,...(c.b90Base64?{data64:toWire64(data)}:{data}),hash});
     if(ans?.offset!==offset+data.byteLength)throw Error('Aktarım parçası onaylanmadı');offset=ans.offset;done+=data.byteLength;progress(done,total)
@@ -141,12 +190,23 @@ async function sendAll(){if(busy||!approved||!queue.length)return;busy=true;paus
   }else await rpc(c,'finish',{fid});
   completed++;remaining=remaining.filter(x=>x!==raw);queue=remaining.slice();log('out',f.name,f.size,folder,connectedName);renderQueue();
  }
- paused=false;progress(total,total);if(!total){$('progress').value=100;$('percent').textContent='100%'}setInfo(completed+' dosya başarıyla gönderildi');notify('Aktarım tamamlandı');
+ paused=false;progress(total,total,false,true);setInfo(completed+' dosya başarıyla gönderildi');notify('Aktarım tamamlandı');
  }catch(e){paused=true;setInfo('Durdu: '+e.message+'. Kaldığın yerden devam edebilirsin.');notify(e.message)}finally{busy=false;renderQueue()}}
 async function refreshLibrary(){try{receivedRecords=(await records()).filter(r=>r.finished).sort((a,b)=>b.updated-a.updated);$('countBadge').textContent=receivedRecords.length;$('zip').disabled=!receivedRecords.length;const v=$('filter').value;$('filter').replaceChildren(new Option('Tümü',''));for(const f of [...new Set(receivedRecords.map(r=>r.folder))].sort())$('filter').append(new Option(f,f));$('filter').value=[...$('filter').options].some(o=>o.value===v)?v:'';$('libraryInfo').textContent=receivedRecords.length+' dosya · '+fmt(receivedRecords.reduce((s,r)=>s+r.size,0));if(!$('page-library').hidden)await renderLibrary()}catch(e){notify('Arşiv açılamadı: '+e.message)}}
 let libraryRender=0;
+function fileKind(r){return r.type?.startsWith('image/')||/\.(heic|heif|jpg|jpeg|png|webp|gif)$/i.test(r.name)?['image','Fotoğraf']:r.type?.startsWith('video/')||/\.(mp4|mov|mkv|webm)$/i.test(r.name)?['video','Video']:/\.(zip|rar|7z|tar|gz)$/i.test(r.name)?['archive','Arşiv']:['file','Dosya']}
+function iconButton(label,icon,cl,fn){const b=btn(label,cl,fn);window.iconLabel(b,icon,label);b.setAttribute('aria-label',label);b.title=label;return b}
 async function renderLibrary(){const epoch=++libraryRender;receivedUrls.forEach(URL.revokeObjectURL);receivedUrls=[];$('received').replaceChildren();const list=receivedRecords.filter(r=>!$('filter').value||r.folder===$('filter').value);$('filesEmpty').hidden=list.length>0;$('zip').disabled=!list.length;
- for(const r of list){if(epoch!==libraryRender)return;const card=element('article','file-card'),thumb=element('div','file-thumb');thumb.append(element('span','',r.type.startsWith('video/')?'▶':r.type.startsWith('image/')?'▧':'▤'));card.append(thumb,element('strong','',r.name),element('small','',r.folder+' · '+fmt(r.size)));const controls=element('div','inline');controls.append(btn('Aç','quiet',()=>viewRecord(r)),btn('İndir','secondary compact',()=>download(r)),btn('Sil','quiet',async()=>{if(confirm(r.name+' silinsin mi?')){try{await removeRecord(r);await refreshLibrary()}catch(e){notify(e.message)}}}));card.append(controls);$('received').append(card);if(r.type.startsWith('image/')&&r.size<=15*1024**2&&!/\.hei[cf]$/i.test(r.name)){try{const _blob=await getBlob(r);if(epoch!==libraryRender)return;const uri=URL.createObjectURL(_blob);receivedUrls.push(uri);const im=element('img');im.alt=r.name;im.src=uri;im.onerror=()=>im.replaceWith(element('span','','▧'));thumb.replaceChildren(im)}catch{}}}}
+ for(const r of list){if(epoch!==libraryRender)return;
+  const [icon,kind]=fileKind(r),card=element('article','file-card'),thumb=element('div','file-thumb'),placeholder=element('div','file-placeholder');
+  placeholder.append(window.uiIcon(icon),element('span','',kind));thumb.append(placeholder);
+  const tag=element('span','file-type-tag',r.name.includes('.')?r.name.split('.').pop().slice(0,8).toUpperCase():kind);thumb.append(tag);
+  const title=element('strong','file-name',r.name);title.title=r.name;const details=element('div','file-details');details.append(title,element('small','file-meta',r.folder+' · '+fmt(r.size)));
+  const controls=element('div','file-actions');const open=iconButton('Aç',icon,'file-tool',()=>viewRecord(r)),del=iconButton('Sil','trash','file-tool file-delete',async()=>{if(confirm(r.name+' silinsin mi?')){try{await removeRecord(r);if($('completeName').textContent===r.name)clearCompletion();await refreshLibrary()}catch(e){notify(e.message)}}});
+  controls.append(iconButton('İndir','download','file-download',()=>download(r)),open,del);card.append(thumb,details,controls);$('received').append(card);
+  if(r.type.startsWith('image/')&&r.size<=15*1024**2&&!/\.hei[cf]$/i.test(r.name)){try{const blob=await getBlob(r);if(epoch!==libraryRender)return;const uri=URL.createObjectURL(blob);receivedUrls.push(uri);const im=element('img');im.alt=r.name;im.decoding='async';im.onload=()=>{if(epoch===libraryRender){placeholder.remove();im.classList.add('ready')}};im.onerror=()=>im.remove();thumb.append(im);im.src=uri}catch{}}
+ }
+}
 let viewerUrl;
 function closeView(){if(viewerUrl){URL.revokeObjectURL(viewerUrl);viewerUrl=null}$('viewerMedia').replaceChildren();if($('viewer').open)$('viewer').close()}
 async function viewRecord(r){try{if(r.size>500*1024**2){notify('Büyük video/dosya: ön izleme yerine indir.');return}closeView();let b=await getBlob(r);if(/\.hei[cf]$/i.test(r.name)||/^image\/hei[cf]/i.test(r.type)){notify('HEIC ön izlemesi hazırlanıyor');let v=await (await loadHeic())({blob:b,toType:'image/jpeg'});b=Array.isArray(v)?v[0]:v}viewerUrl=URL.createObjectURL(b);let media;if(b.type.startsWith('image/')){media=element('img');media.alt=r.name;media.src=viewerUrl}else if(b.type.startsWith('video/')){media=element('video');media.controls=true;media.playsInline=true;media.src=viewerUrl}else{media=element('p','','Bu dosya türü ön izlenemiyor. İndirerek açabilirsin.')}$('viewerName').textContent=r.name;$('viewerMedia').append(media);$('viewer').showModal()}catch(e){notify('Ön izleme başarısız: '+e.message)}}

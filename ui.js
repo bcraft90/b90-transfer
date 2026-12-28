@@ -4,7 +4,7 @@ window.iconLabel=function(el,name,text){el.replaceChildren(window.uiIcon(name),d
 (()=>{
  const slides=[...document.querySelectorAll('.widget-slide')],dots=[...document.querySelectorAll('[data-widget-go]')],pause=document.getElementById('widgetPause');let current=0,stopped=matchMedia('(prefers-reduced-motion: reduce)').matches,timer;
  function show(i){current=(i+slides.length)%slides.length;slides.forEach((s,j)=>{s.classList.toggle('active',j===current);s.setAttribute('aria-hidden',String(j!==current))});dots.forEach((d,j)=>{d.classList.toggle('active',j===current);d.setAttribute('aria-pressed',String(j===current))})}
- function reset(){clearInterval(timer);if(!stopped&&!document.hidden)timer=setInterval(()=>show(current+1),5200)}
+ function reset(){clearInterval(timer);if(!stopped&&!document.hidden)timer=setInterval(()=>show(current+1),2500)}
  function updatePause(){pause.replaceChildren(window.uiIcon(stopped?'play':'pause'));pause.setAttribute('aria-label',stopped?'Widget geçişlerini oynat':'Widget geçişlerini duraklat');pause.setAttribute('aria-pressed',String(stopped));reset()}
  dots.forEach((d,i)=>d.onclick=()=>{show(i);reset()});pause.onclick=()=>{stopped=!stopped;updatePause()};document.addEventListener('visibilitychange',reset);updatePause();
  // Illustrative widget becomes a faithful live progress widget during a transfer.
