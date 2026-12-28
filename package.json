@@ -1,1 +1,1 @@
-{"name":"b90-transfer","version":"3.2.0","private":true,"type":"module","dependencies":{"@vercel/blob":"2.9.0"},"devDependencies":{"esbuild":"^0.25.12"}}
+{"name":"b90-transfer","version":"3.3.0","private":true,"type":"module","dependencies":{"@vercel/blob":"2.9.0"},"devDependencies":{"esbuild":"^0.25.12"}}

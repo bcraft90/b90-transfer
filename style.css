@@ -94,3 +94,21 @@ body:not([data-view=transfer]) .intro,body.share-landing .intro{display:none}.sh
 .file-thumb img{opacity:0;transition:opacity .18s}
 .file-thumb img.ready{opacity:1}
 @media(max-width:760px){.complete-actions button{width:100%}.complete-actions #completeDownload{justify-self:stretch}.file-grid .file-actions button{min-height:41px}}
+#selectBar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0 0;padding:9px 13px;border-radius:14px;background:var(--inner);border:1px solid var(--line)}
+#selectBar[hidden],#resetSelection[hidden]{display:none!important}
+#selectBar label{display:flex;align-items:center;gap:8px;cursor:pointer;color:var(--ink);margin:0;font-size:13px}
+#selectionInfo{font-size:12px;color:var(--muted);margin-left:auto}
+#resetSelection{font-size:12px;min-height:32px}
+.file-card{position:relative}
+.file-pick{position:absolute;top:6px;left:6px;z-index:3;display:grid;place-items:center;cursor:pointer;width:42px;height:42px;margin:0;border-radius:13px;background:#121927a6;backdrop-filter:blur(9px);border:1px solid #ffffff38}
+.file-pick input,#selectAll{margin:0;height:20px;width:20px;accent-color:#caff40;cursor:pointer}
+.file-card.picked{border-color:var(--brand);box-shadow:0 0 0 1px var(--brand),0 5px 20px #b2ed2712}
+.file-card.picked .file-pick{background:#1a280fdb;border-color:#d1ff3688}
+#zip{gap:6px;flex-shrink:0}
+#zip .ui-icon{width:17px}
+.intro-body>p{min-height:3.2em}.intro-body h1{min-height:2.06em}
+.tabs{scroll-margin-top:86px}
+@media(max-width:760px){#page-library .panel>.inline{flex-wrap:wrap;gap:10px}#zip{font-size:12px;min-height:42px}#selectBar{gap:7px}#resetSelection{padding:3px 6px}.intro-body h1{font-size:clamp(24px,7.3vw,42px)}.intro-body>p{min-height:4.65em}.intro-actions{flex-wrap:wrap}.hero-tag{margin-bottom:12px}}
+.file-card label.file-pick:not(.drop):not(.check){display:grid;place-items:center;margin:0;width:36px;height:36px;border-radius:11px;top:8px;left:8px}
+.file-card .file-pick input{display:block}
+@media(max-width:760px){#page-library #zip{width:100%;min-height:44px;margin:0}#selectBar{display:grid;grid-template-columns:1fr auto;gap:3px 8px}#selectBar[hidden]{display:none}#resetSelection{grid-column:1/-1;justify-self:end;padding:0;font-size:11px}}

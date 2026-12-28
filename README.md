@@ -1,4 +1,4 @@
-# B90 Transfer 3.2.0
+# B90 Transfer 3.3.0
 Açık/koyu cam efektli B90 arayüzü, dört otomatik dönüşümlü widget ve SVG ikonlar. Üst widget gerçek aktarım sırasında ilerleme ve hızı gösterir; örnek görünüm etiketlidir. Hareket azaltma ayarına uyulur. Fotoğraf, video ve belgeleri paylaşım bağlantısı ya da QR ile gönderin.
 
 ## Paylaşım ve hesap
@@ -20,3 +20,6 @@ Açık/koyu cam efektli B90 arayüzü, dört otomatik dönüşümlü widget ve S
 - Doğrudan aktarım kontrollü bağlantı testi, 16 MiB devam, HEIC dönüşümü, ZIP. Fiziksel iPhone/Huawei ve 750 MiB tam aktarım henüz doğrulanmadı.
 
 - Doğrudan aktarım: yeni sürümler arasında 1 MiB doğrulamalı paket, en fazla 4 bekleyen onay, eski istemcilerle 192 KiB uyumlu yol. Gerçek hız MB/sn ve Mbps, tamamlanınca ortalama hız. Son parça kaydedilip doğrulandıktan sonra %100 ve aynı panelde indirme düğmesi.
+
+## 3.3
+Gelenler seçim kutuları, filtreye göre tümünü seçme, tekli veya seçilenleri ZIP indirme. Dört ana ekran başlığı, açıklaması ve işlemi kartlarla beraber değişir. Küçük dosyalar için IndexedDB ArrayBuffer yazma ve eski Blob kayıtlarını okuma desteği. Kalıcı kayıt başarısızsa açık sekme başına toplam 64 MiB geçici alım yapılır. Geçici dosyaları sekmeyi kapatmadan indir.
