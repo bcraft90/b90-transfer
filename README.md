@@ -1,13 +1,20 @@
-# B90 Transfer 3.0
-Açık/koyu temalı, tarayıcı tabanlı dosya paylaşımı. Fotoğraf, video ve belgeleri seçip bağlantı oluşturun; alıcı hesap açmadan dosyaları indirir. QR, önceki v2.1 bağlantıları ve doğrudan cihaz aktarımı desteklenir.
+# B90 Transfer 3.1
+Açık/koyu cam efektli B90 arayüzü, dört otomatik dönüşümlü widget ve SVG ikonlar. Üst widget gerçek aktarım sırasında ilerleme ve hızı gösterir; örnek görünüm etiketlidir. Hareket azaltma ayarına uyulur. Fotoğraf, video ve belgeleri paylaşım bağlantısı ya da QR ile gönderin.
 
 ## Paylaşım ve hesap
-- Misafir bağlantıları 24 saat, hesap bağlantıları 7 gün geçerli. 50 MiB / paylaşım. Hesap için 100 MiB / 30 aktif paylaşım sınırı; Vercel Hobby depolama ve işlem kotası tüm kullanıcılar arasında ortak. Kotalar dolduğunda işlemler durabilir.
-- Kullanıcı adı ve en az 12 karakter şifre ile gerçek kayıt/giriş. E-posta doğrulama ve otomatik şifre sıfırlama yoktur. Hesaba erişim için şifreyi güvenli saklayın. Hesap ve paylaşımlar silinebilir.
-- Hesap kayıtları sunucuda ayrı B90_ACCOUNT_SECRET ile AES-GCM şifrelenir, şifreler rastgele salt ile scrypt olarak saklanır. HTTP-only Secure SameSite=Lax oturum çerezleri, sunucuda 7 gün süreli oturumlar, giriş denemesi kısıtlamaları. Üretim için BLOB_READ_WRITE_TOKEN ve B90_ACCOUNT_SECRET gerekir. Genel kullanıma büyümeden önce yönetilen kimlik doğrulama, veri tabanı, e-posta kurtarma, kötüye kullanım önlemleri ve bağımsız güvenlik incelemesi önerilir.
-- Dosyalar tarayıcıda AES-GCM ile şifrelenir. Misafir paylaşım anahtarı URL fragment'inde kalır; hesabın kayıtlı linki ve anahtarı sunucuda B90_ACCOUNT_SECRET ile şifrelenmiş hesap kaydında saklanır. Linki bilen kişi erişebilir. Şifreli bloblar TTL ile silinir.
-- Doğrudan depolama yüklemesi için sınırlı ömürlü, tek parça yolu ve boyuta bağlı Vercel Blob istemci token'ları kullanılır. Tarayıcıdan doğrudan yükleme engellenirse üç paralel sunucu yüklemesi, otomatik tekrar ve aynı sayfada tamamlanan parçaları koruyarak devam. Gerçek hız bağlantı ve depolama bölgesine bağlıdır.
-- Doğrudan WebRTC için iki güncel istemci base64 parçalar kullanır; eski istemcilerle binary formatı korunur. SHA-256, IndexedDB, 4 GiB uygulama sınırı, duraklatma ve devam. Kısıtlı ağlarda WebRTC garanti edilmez.
+- Misafir: 500 MiB / 24 saat; hesap: 750 MiB / 7 gün; hesap aktif paylaşımları toplamı 1 GiB ve en fazla 30 bağlantı. Vercel Hobby depolama, işlem ve veri aktarım kotası tüm kullanıcılar arasında ortaktır; bu üst sınırlar depolama garantisi değildir. Kotalar dolduğunda işlemler durabilir.
+- Kullanıcı adı ve en az 12 karakter şifre. E-posta doğrulaması, otomatik şifre sıfırlama yoktur. Hesap ve paylaşımlar silinebilir.
+- Hesap kayıtları B90_ACCOUNT_SECRET ile AES-GCM şifrelenir, şifreler scrypt ve rastgele salt ile saklanır. HTTP-only Secure SameSite=Lax çerezleri, sunucuda 7 günlük oturumlar, giriş denemesi kısıtlamaları. Üretimde BLOB_READ_WRITE_TOKEN ve B90_ACCOUNT_SECRET gerekir. Ölçek büyümeden önce yönetilen kimlik doğrulama, veritabanı, kurtarma, kötüye kullanım önlemleri ve bağımsız güvenlik incelemesi önerilir.
+- Dosyalar tarayıcıda AES-GCM ile şifrelenir. Misafir anahtarı URL fragment'inde kalır; hesap bağlantısı ve anahtarı şifreli hesap kaydında saklanır. Linki bilen kişi erişebilir. Şifreli bloblar TTL ile silinir.
 
-## Testler
-Yerel Chromium iki ayrı oturumda gerçek API handler, kontrollü bellek depolaması: 8.4 MB çoklu dosyayı paralel yükleme, geçici hata sonrası otomatik tekrar, yanlış anahtar reddi, ZIP bayt eşitliği, link iptali, kayıt, çıkış, yanlış şifre reddi, farklı oturumda giriş, kayıtlı dosya bağlantısı, silme. Doğrudan aktarım test bağlantısı: eşleşme, 16 MiB tekrar bağlantı/yarım dosya devamı, HEIC dönüşümü, arşiv, ZIP, temalar. Fiziksel iPhone/Huawei üzerinde doğrulanmadı.
+## Hız ve büyük dosyalar
+- Yeni protokol 4 MiB parça, masaüstünde 6 ve mobilde 4 paralel işçi. Önce küçük şifreli manifest ile doğrudan Blob istemci yükleme yolu denenir; engellenirse sunucu yolu. Kısa ömürlü, tek yol/boyut ile sınırlı token'lar uzun aktarımlarda yenilenebilir. 3 MiB kullanan eski v2.1 ve v3.0 bağlantılar okunmaya devam eder.
+- Herkese açık Blob deposunda, imzalı paylaşım bağlantısının yetkilendirdiği şifreli parçalar CDN üzerinden doğrudan alınabilir. Özel depo veya CORS/ağ engelinde aynı-origin API güvenli geri dönüş sağlar. Gerçek hız ağ, cihaz ve depolama bölgesine bağlıdır.
+- Büyük tek dosya File System Access API destekli masaüstü tarayıcıda doğrudan diske yazılabilir. Diğer tarayıcılarda 100 MiB üzeri indirilen parçalar geçici IndexedDB'de tutulur, özellik yoksa Blob belleğine geri döner. Büyük dosyalar otomatik yerel arşive kopyalanmaz. Büyük ZIP arşivleri talep üzerine oluşturulur (STORE; Blob referansları ve parça CRC32). İndirme tamamlandığında tarayıcı indirmesi denenir; engellendiğinde tekrar indir düğmesi kullanılabilir.
+- WebRTC cihaz aktarımı, SHA-256, IndexedDB, 4 GiB uygulama sınırı ve devam etme. Kısıtlı ağlarda bağlantı garantisi yok.
+
+## Yerel testler
+- Carousel otomatik geçiş, elle seçim ve duraklatma, temalar ve responsive ekranlar.
+- 106 MiB tarayıcı yükleme ve mobil boyutta IndexedDB destekli indirme, SHA-256 birebir eşitlik. 500/750 MiB API sınırları; 125. parça ve eski sınır testi.
+- 8.4 MB çoklu dosya, paralel hata sonrası tekrar, yanlış anahtar reddi, ZIP, link iptali, kayıt, giriş, hesap paylaşımı ve silme.
+- Doğrudan aktarım kontrollü bağlantı testi, 16 MiB devam, HEIC dönüşümü, ZIP. Fiziksel iPhone/Huawei ve 750 MiB tam aktarım henüz doğrulanmadı.
