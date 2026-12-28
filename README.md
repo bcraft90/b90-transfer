@@ -1,19 +1,19 @@
-# B90 Transfer v2.0
-iPhone, Huawei ve diğer WebRTC uyumlu tarayıcılar için cihazdan cihaza aktarım PWA'sı.
+# B90 Transfer v2.1
+iPhone, Android/Huawei, tablet ve bilgisayarlar için tarayıcı tabanlı, ücretsiz dosya aktarımı.
 
 ## Kullanım
-1. İki cihazda aynı HTTPS adresini, güncel 2.0 sürümünü aç.
-2. Alıcıda QR oluştur, gönderen cihazın kamerasıyla okut. Alıcı bağlantıyı onaylasın.
-3. Bir veya daha fazla dosya seç, klasör seç ve tümünü gönder. Alıcı Dosyalar sekmesinden tekil veya ZIP indirir.
-4. Güvenilir cihazlar tarayıcıda hatırlanır; tekrar eşleşmek için otomatik bağlantı veya Ayarlar'daki Bağlan düğmesi kullanılır.
+- Dosyalarını seç, **Paylaşım bağlantısı oluştur** düğmesine bas; QR kodunu diğer cihazın kamerasıyla okut veya bağlantıyı diğer cihazda aç. Eşleştirme gerekmez.
+- Alıcı, dosyaları cihazına alır; tek tek veya ZIP olarak indirme yapabilir.
+- Büyük dosyalarda **Doğrudan aktarım** seçeneğini kullan: alıcı QR oluşturur, diğer cihaz okutur, alıcı bağlantıyı onaylar.
+- Klasörler otomatik olarak dosya türüne göre ayrılır. HEIC → JPG isteğe bağlıdır.
 
-## Teknik notlar
-- WebRTC DTLS veri kanalı; PeerJS'in ücretsiz sinyal hizmeti kullanılır. QR 128 bit rastgele, 5 dakika geçerli eşleştirme anahtarı içerir. Yeni çiftler karşılıklı HMAC kimlik doğrulaması ve alıcı onayı kullanır.
-- Her 512 KiB parça SHA-256 ile doğrulanır ve IndexedDB'de işlemsel olarak kaydedilir. Aynı dosya/kayıtlı cihaz ve klasör ile yeniden gönderildiğinde doğrulanmış ofsetten devam eder. Gönderici sayfa kapanırsa aynı dosyaları yeniden seçmelidir.
-- Dosya başına 4 GiB uygulama sınırı, ayrıca tarayıcı depolama ve bellek sınırları vardır. 500 MiB üstü toplu ZIP yerine ayrı indirme önerilir. Çok büyük dosyalar ve mobil arka plan aktarımı garanti edilmez.
-- HEIC → JPG isteğe bağlıdır; dönüştürülmeyen dosyalara dokunulmaz. Dönüşüm kayıplıdır ve bazı HEIC tipleri desteklenmeyebilir.
-- Tamamen internetsiz ilk eşleşme, aynı ağdaki bilinmeyen cihazları tarama ve TURN olmayan kısıtlı uzak ağlarda bağlantı garanti edilmez. Depolama yereldir; tarayıcı verisi silinirse arşiv ve cihaz güveni silinir.
-- 0.4 ile 2.0 eşleştirmesi uyumlu değildir; iki cihazı da yenilemek gerekir.
+## Altyapı, sınırlar ve güvenlik
+- Paylaşım bağlantısı: istemcide AES-GCM ile şifreleme, anahtar URL fragment'inde, sunucuya gönderilmez. Şifreli parçalar ve manifest Vercel Blob'da saklanır. Bağlantı 1 saat geçerlidir, şifreli parçalar 1 günlük TTL ile depolanır. Gönderen bağlantıyı iptal edebilir. Bağlantıyı bilen kişi erişebilir; özel olarak paylaşılmalıdır.
+- Vercel Hobby kotasına bağlıdır. Bağlantı başına 50 MiB toplam ve 100 dosya; ücretsiz kota dolduğunda depolama işlemleri başarısız olabilir. BLOB_READ_WRITE_TOKEN ortam değişkeni gerekir.
+- Doğrudan yöntem: WebRTC DTLS, PeerJS'in ücretsiz sinyal hizmeti, QR 128 bit anahtar ve karşılıklı HMAC doğrulama, alıcı onayı. Her 512 KiB parça SHA-256 ile doğrulanır, IndexedDB'de işlemsel saklanır. Aynı dosyalar ve cihazla yeniden aktarımda doğrulanmış noktadan devam edilebilir. Gönderici sayfası kapanırsa aynı dosyalar tekrar seçilmelidir.
+- Doğrudan aktarım başına 4 GiB dosya sınırı; tarayıcı belleği, depolama ve ağ sınırları ayrıca geçerlidir. TURN olmayan kısıtlı ağlarda bağlantı garanti edilmez. 500 MiB üstü ZIP yerine ayrı indirme önerilir.
+- HEIC dönüşümü kayıplıdır; bazı HEIC biçimleri desteklenmeyebilir. Kapalıyken dosyalar değişmez.
+- Tarayıcı verisi silinirse yerel arşiv/geçmiş/cihaz güveni silinir. Eski 0.4 protokolü uyumsuzdur; iki cihaz da güncellenmelidir.
 
-## Test durumu
-Yerel Chromium'da gerçek PeerJS sinyal bağlantısı ve QR oluşturma başarılı oldu. Ortamda gerçek RTC ICE adayları oluşmadığı için veri yolu kontrollü test bağlantısıyla sınandı: yeni eşleşme onayı, çift yönlü dosya aktarımı, SHA-256 parça doğrulama, orijinal byte'larla ZIP, 16 MiB dosya duraklatma ve alıcı yeniden yüklendikten sonra devam, HEIC → JPEG, arşiv, geçmiş, tema ve dar ekran. Fiziksel iPhone/Huawei testi ve uzak ağ testi henüz yapılmadı.
+## Testler
+Yerel Chromium'da iki farklı tarayıcı oturumu, PeerJS devre dışı iken 8.4 MB ve ikinci bir dosyanın AES-GCM şifreli paylaşımı, orijinal baytlarla ZIP, yanlış anahtar reddi, iptal, boyut sınırı, açık/koyu tema ve dar ekran test edildi. Yerel testte Blob arabirimi kontrollü bellek deposuyla çalıştırıldı. Fiziksel iPhone/Huawei ve kısıtlı uzak ağ testi henüz yapılmadı.
