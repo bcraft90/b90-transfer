@@ -1,0 +1,22 @@
+'use strict';
+let accountUser=null,authMode='login',accountBusy=false;
+async function accountApi(action,data){const r=await fetch('/api/account?action='+action,{method:data===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',...(data!==undefined?{headers:{'Content-Type':'application/json'},body:JSON.stringify(data)}:{})});const v=await r.json().catch(()=>({}));if(!r.ok)throw Error(v.error||'Hesap servisi yanıt vermiyor');return v}
+function setAccount(user){accountUser=user;$('accountButtonLabel').textContent=user?'@'+user.username:'Giriş yap';$('cloudLogin').textContent=user?'Çıkış yap':'Giriş yap';$('cloudRefresh').hidden=!user;$('deleteAccount').hidden=!user;window.refreshCloud()}
+function openAuth(mode='login'){authMode=mode;$('authTitle').textContent=mode==='register'?'Hesap oluştur':'Giriş yap';$('authSubtitle').textContent=mode==='register'?'Dosyalarını ve bağlantılarını yönet.':'Paylaşımlarına her cihazdan ulaş.';$('authSubmit').textContent=mode==='register'?'Kayıt ol':'Giriş yap';$('authQuestion').textContent=mode==='register'?'Zaten hesabın var mı?':'Hesabın yok mu?';$('authToggle').textContent=mode==='register'?'Giriş yap':'Kayıt ol';$('authPassword').autocomplete=mode==='register'?'new-password':'current-password';$('authPassword').minLength=mode==='register'?12:1;$('authError').textContent=mode==='register'?'Şifre en az 12 karakter olmalı.':'';if(!$('authDialog').open)$('authDialog').showModal()}
+$('authForm').onsubmit=async e=>{e.preventDefault();if(accountBusy)return;accountBusy=true;$('authSubmit').disabled=true;$('authError').textContent='İşlem yapılıyor…';try{const v=await accountApi(authMode,{username:$('authUser').value,password:$('authPassword').value});$('authPassword').value='';$('authDialog').close();setAccount(v.user);page('cloud');notify('Hesabına giriş yapıldı')}catch(e){$('authError').textContent=e.message}finally{accountBusy=false;$('authSubmit').disabled=false}};
+$('authToggle').onclick=()=>openAuth(authMode==='login'?'register':'login');$('authClose').onclick=()=>$('authDialog').close();
+$('accountButton').onclick=()=>{if(accountUser)page('cloud');else openAuth()};$('cloudLogin').onclick=async()=>{if(!accountUser)return openAuth();try{await accountApi('logout',{});setAccount(null);notify('Çıkış yapıldı')}catch(e){notify(e.message)}};
+$('heroUpload').onclick=$('cloudUpload').onclick=()=>{page('transfer');chooseMode('link');$('files').click()};
+$('cloudRefresh').onclick=()=>window.refreshCloud();
+window.accountDelete=async id=>{await accountApi('delete',{id});window.refreshCloud()};
+window.refreshCloud=async()=>{
+ const container=$('cloudList');container.replaceChildren();$('cloudEmpty').hidden=true;
+ if(!accountUser){$('cloudSummary').textContent='Hesabına giriş yap; bağlantılarını burada yönet.';$('cloudEmpty').hidden=false;return}
+ $('cloudSummary').textContent='Paylaşımlar yükleniyor…';const current=accountUser;
+ try{const {shares}=await accountApi('shares');if(current!==accountUser)return;$('cloudSummary').textContent=shares.length+' paylaşım · '+fmt(shares.reduce((s,x)=>s+x.size,0))+' / 100 MB · Bağlantılar 7 gün geçerli';$('cloudEmpty').hidden=shares.length>0;container.replaceChildren();
+ for(const s of shares){const row=element('article','cloud-row'),icon=element('div','cloud-icon','→'),body=element('div','cloud-body');body.append(element('strong','',s.title),element('small','',s.count+' dosya · '+fmt(s.size)+' · '+new Date(s.expires).toLocaleDateString('tr-TR')+' tarihine kadar'));const buttons=element('div','cloud-actions');buttons.append(btn('Aç','secondary compact',()=>{page('transfer');openShare(s.read+'~'+s.secret)}),btn('Linki kopyala','secondary compact',()=>copy(relayUrl(s)).catch(e=>notify(e.message))),btn('Sil','quiet',async()=>{if(confirm('Bu paylaşım kalıcı olarak silinsin mi?'))try{await window.accountDelete(s.id);notify('Paylaşım silindi')}catch(e){notify(e.message)}}));row.append(icon,body,buttons);container.append(row)}
+ }catch(e){$('cloudSummary').textContent=e.message}
+};
+accountApi('me').then(v=>setAccount(v.user)).catch(()=>{$('cloudSummary').textContent='Hesap servisi bağlantısı kurulamadı. Daha sonra tekrar dene.'});
+
+$('deleteAccount').onclick=async()=>{if(!confirm('Hesabın ve kayıtlı tüm paylaşımların kalıcı olarak silinsin mi?'))return;const password=prompt('Silme işlemini onaylamak için şifreni gir:');if(!password)return;try{await accountApi('delete-account',{password});setAccount(null);notify('Hesap ve paylaşımlar silindi')}catch(e){notify(e.message)}};
