@@ -51,7 +51,7 @@ function putViaServer(session,index,encrypted,onProgress){return new Promise((re
 })}
 async function putDirect(session,index,data,onProgress){
  if(!session.tokens?.[index]||directDisabled)throw Error('Doğrudan depolama hazır değil');
- const {path,token}=session.tokens[index],sdk=await (blobImport??=import('./blob-client.js?v=4.0.0'));
+ const {path,token}=session.tokens[index],sdk=await (blobImport??=import('./blob-client.js?v=5.0.0'));
  const one=async access=>{const ctl=new AbortController();let timer,expire;
   const deadline=new Promise((_,reject)=>{expire=()=>{ctl.abort();reject(Error('Doğrudan bağlantı zaman aşımı'))}});
   // Upload progress may reach 100% before the storage responds. Never extend
@@ -73,7 +73,7 @@ async function uploadShare(){
  try{
   if(!sameDraft(relayDraft)){
    if(relayDraft){relayFetch('remove',{method:'POST',token:relayDraft.session.upload}).catch(()=>{});relayDraft=null}
-   const files=[];for(const raw of queue){const f=await convertIfNeeded(raw);files.push({f,raw,folder:folderOf(f)})}
+   const files=[];for(const raw of queue){const f=await convertIfNeeded(raw);files.push({f,raw,folder:folderOf(raw)})}
    const blob=new Blob(files.map(x=>x.f)),total=blob.size;if(total>shareLimit())throw Error('Dönüştürme sonrası paylaşım sınırı aşıldı');
    const password=$('linkPass').value;
    if(password&&password.length<8)throw Error('Bağlantı parolası en az 8 karakter olmalı.');
@@ -100,7 +100,7 @@ async function uploadShare(){
   if(failed)throw failed;if(paused)throw Error('Aktarım duraklatıldı');
   setInfo('Bağlantı hazırlanıyor…');
   await relayFetch('finish',{method:'POST',token:session.upload,body:{...(session.account?{secret}:{}),title:files.length===1?cleanName(files[0].f.name):files.length+' dosya',count:files.length}});
-  displayShare({...session,secret});$('linkPass').value='';$('once').checked=false;
+  displayShare({...session,secret});window.countEvent?.('share',total);$('linkPass').value='';$('once').checked=false;
   for(const {f,folder} of files)log('out',f.name,f.size,folder,'Paylaşım bağlantısı');
   relayDraft=null;queue=[];paused=false;progress(total,total,false,true);setInfo('Paylaşım bağlantısı hazır. Linki istediğin kişiye gönder.');window.refreshCloud?.();
  }catch(e){
@@ -115,7 +115,7 @@ function validateManifest(m,share){
 }
 async function openShare(s){
  if(relayBusy||busy){notify('Önce mevcut aktarımın bitmesini bekle.');return}
- clearCompletion();relayBusy=true;relayArchive=null;relayFilesForZip=null;refresh();
+ $('report5').hidden=true;clearCompletion();relayBusy=true;relayArchive=null;relayFilesForZip=null;refresh();
  $('receiveResult').hidden=false;$('receiveTitle').textContent='Bağlantı açılıyor…';$('receiveSummary').textContent='';$('receiveList').replaceChildren();$('receiveDownload').disabled=true;$('receiveDownload').textContent='İndirmeyi başlat';$('receiveInfo').textContent='Bağlantı doğrulanıyor.';
  try{
   $('reselect').hidden=true;
@@ -124,7 +124,7 @@ async function openShare(s){
   const key=await protectedKey(share.secret,password),encrypted=await relayFetch('part',{token:share.read,index:0,raw:true});
   const m=validateManifest(JSON.parse(relayDecoder.decode(await unseal(key,share.id,0,encrypted).catch(e=>{throw share.locked?Error('Parola hatalı veya bağlantı bozuk.'):e}))),share);
   relayReceive={...share,key,manifest:m,urls:null};const incoming=relayReceive;incoming.linkPromise=relayFetch('links',{token:share.read}).then(async r=>{incoming.urls=r.urls||{};if(incoming.urls[0])try{await fetchPartBytes(incoming,0,()=>{},true)}catch{incoming.cdnFailed=true}}).catch(()=>{incoming.urls={}});page('transfer');$('receiveTitle').textContent='Dosyalar hazır';$('receiveSummary').textContent=m.files.length+' dosya · '+fmt(m.size);
-  renderSelection(incoming);
+  renderSelection(incoming);$('report5').hidden=false;
   $('receiveDownload').disabled=false;$('receiveInfo').textContent=share.once?'Tek oturum. İndirmeye başladıktan sonra sayfayı kapatma.':'İndirmek istediğin dosyaları seç.';$('receiveResult').scrollIntoView({behavior:'smooth',block:'nearest'});
  }catch(e){relayReceive=null;$('receiveTitle').textContent='Bağlantı açılamadı';$('receiveInfo').textContent=relayError(e);notify(relayError(e))}
  finally{relayBusy=false;refresh()}

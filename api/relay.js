@@ -1,6 +1,6 @@
 import { put, get, del, list } from '@vercel/blob';
 import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client';
-import { receipt, currentUser, saveShare, listShares } from '../lib/accounts.js';
+import { manage, receipt, currentUser, saveShare, listShares } from '../lib/accounts.js';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 
@@ -82,6 +82,12 @@ export function makeRelay(storage={putEncrypted,getEncrypted,del,list}){
      if(!Buffer.from(await new Response(previous.stream).arrayBuffer()).equals(proof))return fail(res,409,'Bu bağlantı daha önce kullanıldı.');
     }
     return json(res,{read:issue({...s,claimed:true,exp:Math.min(s.exp,Date.now()+TTL)})})
+   }
+   if(action==='report'&&req.method==='POST'){
+    const s=validate(token,'r');
+    const {reason}=JSON.parse((await buffer(req,512)).toString());
+    try{return json(res,await manage(req,res,'verified-report',{id:s.id,reason}))}
+    catch(e){if(e.status)return fail(res,e.status,e.message);throw e}
    }
    if(action==='receipt'&&req.method==='POST'){
     const s=validate(token,'r');

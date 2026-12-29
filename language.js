@@ -189,7 +189,45 @@ Paylaşım bağlantısı hazır. Linki istediğin kişiye gönder.|Your link is 
 Temayı değiştir|Change theme
 Seçilenleri indir|Download selected
 ZIP hazırla|Prepare ZIP`;
-const en=new Map(phrases.split('\n').map(p=>p.split('|')));
+const additional=`Hesap ve güvenlik|Account & security
+Şifremi unuttum|Forgot password
+Fotoğraf seç|Choose photo
+Kaldır|Remove
+Görünen ad|Display name
+Profili kaydet|Save profile
+Oturumlar|Sessions
+Hesap güvenliği|Account security
+Şifre değiştir|Change password
+Kurtarma kodu oluştur|Generate recovery code
+Diğer oturumlardan çıkış yap|Sign out other sessions
+Mevcut şifre|Current password
+Yeni şifre|New password
+Onayla|Confirm
+Kurtarma kodu|Recovery code
+Şifreyi sıfırla|Reset password
+Klasör seç|Choose folder
+Yeni klasör|New folder
+Dosyalar|Files
+Favoriler|Favorites
+Çöp kutusu|Trash
+En yeni|Recent first
+En eski|Oldest first
+Boyut|Size
+Tür|Type
+Ad|Name
+Bildirimler|Notifications
+Paylaşımı bildir|Report share
+Gizlilik|Privacy
+Kullanım koşulları|Terms of use
+Anonim kullanım istatistiklerine katıl|Share anonymous usage statistics
+Günlük cihaz sayısı, gönderilen veri boyutu ve hata türleri paylaşılır.|Share daily device counts, transfer sizes and error types.
+E-posta veya telefon numarası gerekmez. Giriş yaptıktan sonra hesap ayarlarında kurtarma kodu oluştur.|No phone or email needed. Generate a recovery code in your account settings after signing in.
+Hesap ayarlarında önceden oluşturduğun tek kullanımlık kodu gir. Kod olmadan şifreni sıfırlayamazsın.|Enter your previously saved recovery code. Password reset requires this code.
+Kodunu şimdi güvenli bir yere kaydet. Tekrar görüntüleyemezsin.|Save this code securely now. It will not be displayed again.
+Şifre değişince eski kurtarma kodu geçersiz olur ve diğer oturumlar kapanır. Yeni kod oluşturursan öncekini kullanamazsın.|Changing your password signs out other sessions and revokes recovery codes. Generating a new code revokes the previous one.
+Eski sürümlerde açılan bazı oturumlar listede görünmeyebilir. Diğer oturumlardan çıkış işlemi onları da kapatır.|Older sessions may not appear here. Signing out other sessions includes them.
+Çöp kutusu boşaltılana kadar yer kaplar. Tarayıcı verilerini silmek yerel arşivi de siler.|Trash uses storage until items are permanently deleted. Clearing browser data removes your local archive.`;
+const en=new Map((phrases+'\n'+additional).split('\n').map(p=>p.split('|')));
 let english=lsget('language','tr')==='en';
 const original=new WeakMap();
 function translate(value){

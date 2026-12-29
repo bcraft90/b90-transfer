@@ -134,7 +134,9 @@ $('alerts').onchange=async()=>{
 };
 function showProfile(user,shares){
  $('avatar4').textContent=user.username.slice(0,2).toUpperCase();
- $('profileName').textContent='@'+user.username;
+ $('profileName').textContent=user.name?user.name+' · @'+user.username:'@'+user.username;
+ if(user.photo){const img=element('img');img.src=user.photo;img.alt='';$('avatar4').replaceChildren(img)}
+ window.monthView?.(shares);
  $('usage4').value=shares.reduce((n,s)=>n+s.size,0);
  let total=0;
  for(const s of shares){
