@@ -65,11 +65,24 @@ async function putPart(session,i,encrypted,onProgress){
  for(let attempt=0;attempt<3;attempt++){try{await putViaServer(session,i,encrypted,onProgress);return}catch(e){if(e.status&&e.status<500&&e.status!==429||attempt===2)throw e;onProgress(0);setInfo('Bağlantı yeniden deneniyor… '+(attempt+1)+'/2');await sleep(700*(attempt+1))}}
 }
 function sameDraft(d){return d&&d.security===securityVersion&&d.session.expires>Date.now()+60000&&d.raw.length===queue.length&&d.raw.every((f,i)=>queue[i]===f)&&d.option===$('folder').value+'|'+$('convert').checked}
+let relayRetry=null,relayEpoch=0;
+function continueRelay(){
+ if(document.hidden||!navigator.onLine||!relayRetry||busy||relayBusy)return;
+ const task=relayRetry;relayRetry=null;task()
+}
+function onReturn(epoch,task){
+ relayRetry=()=>{if(epoch===relayEpoch)task()};
+ if(document.hidden||!navigator.onLine)setInfo('Bağlantı geri geldiğinde aktarım sürecek.');
+ else setTimeout(continueRelay,500)
+}
+for(const event of ['online','pageshow','visibilitychange']){
+ (event==='visibilitychange'?document:window).addEventListener(event,()=>setTimeout(continueRelay,400))
+}
 async function uploadShare(){
  if(busy||relayBusy||!queue.length)return;
  if(queue.length>100){notify('Bir paylaşımda en fazla 100 dosya seçebilirsin.');return}
  if(queue.reduce((s,f)=>s+f.size,0)>shareLimit()){notify('Paylaşım sınırı '+(shareLimit()/RELAY_MIB)+' MB. Daha büyük dosyalarda doğrudan aktarımı kullan.');return}
- busy=relayBusy=true;paused=false;refresh();let d;
+ const epoch=++relayEpoch;relayRetry=null;busy=relayBusy=true;paused=false;refresh();let d;
  try{
   if(!sameDraft(relayDraft)){
    if(relayDraft){relayFetch('remove',{method:'POST',token:relayDraft.session.upload}).catch(()=>{});relayDraft=null}
@@ -104,7 +117,7 @@ async function uploadShare(){
   for(const {f,folder} of files)log('out',f.name,f.size,folder,'Paylaşım bağlantısı');
   relayDraft=null;queue=[];paused=false;progress(total,total,false,true);setInfo('Paylaşım bağlantısı hazır. Linki istediğin kişiye gönder.');window.refreshCloud?.();
  }catch(e){
- if(!navigator.onLine&&!paused&&d)resumeOnline(()=>{if(paused&&relayDraft===d&&sameDraft(d)&&transferMode==='link'&&!busy)uploadShare()});
+ if((!navigator.onLine||document.hidden)&&!paused&&d)onReturn(epoch,()=>{if(paused&&relayDraft===d&&sameDraft(d)&&transferMode==='link'&&!busy)uploadShare()});
  paused=true;setInfo('Yükleme durdu: '+relayError(e)+'. Aynı dosyalarla devam edebilirsin.');notify(relayError(e))}
  finally{busy=relayBusy=false;renderQueue()}
 }
@@ -162,7 +175,7 @@ async function receiveAll(){
  if(!relayReceive)return;if(relayBusy){if(relayFilesForZip||relayArchive)pendingDownload=true;return}
  if(relayArchive){saveBlob(relayArchive.blob,relayArchive.name);return}
  if(relayFilesForZip){relayBusy=true;$('receiveDownload').disabled=true;$('receiveDownload').textContent='ZIP hazırlanıyor…';try{relayArchive={blob:await storedZip(relayFilesForZip),name:'B90-Files.zip'};$('receiveDownload').textContent='Tümünü ZIP indir';setInfo('ZIP hazır. İndirme başlatılıyor.');saveBlob(relayArchive.blob,relayArchive.name)}catch(e){notify(relayError(e));$('receiveDownload').textContent='ZIP hazırla'}finally{relayBusy=false;$('receiveDownload').disabled=false}return}
- const share=relayReceive,plan=planTransfer(share);if(!plan.files.length)return;
+ const epoch=++relayEpoch;relayRetry=null;const share=relayReceive,plan=planTransfer(share);if(!plan.files.length)return;
  const total=plan.ids.reduce((n,i)=>n+Math.min(share.chunk,share.size-(i-1)*share.chunk),0);
  $('receiveList').inert=true;$('reselect').hidden=true;relayBusy=busy=true;paused=false;refresh();$('receiveDownload').disabled=true;let saved=false,writer=null,cacheKey=null;
  try{
@@ -198,7 +211,7 @@ async function receiveAll(){
   // Archive only small transfers automatically; large files can be saved immediately.
   if(total<=100*RELAY_MIB&&storageOK){let archiveError=false;for(let i=0;i<files.length;i++)try{await saveToArchive(plan.files[i],files[i].blob,share,plan.files[i].index)}catch{archiveError=true}if(!archiveError)$('receiveInfo').textContent='Dosyalar hazır ve yerel arşive kaydedildi.';await refreshLibrary()}else if(total>100*RELAY_MIB)$('receiveInfo').textContent='Büyük dosyalar hazır; indirme başlamadıysa düğmeye tekrar dokun. Yerel arşive kopyalanmadı.';
  }catch(e){
- if(!navigator.onLine&&!paused&&!writer)resumeOnline(()=>{if(relayReceive===share&&!busy&&!relayBusy&&!relayArchive&&!relayFilesForZip&&share.items.every((item,i)=>item.checked===plan.files.some(f=>f.index===i)))receiveAll()});
+ if((!navigator.onLine||document.hidden)&&!paused&&!writer)onReturn(epoch,()=>{if(relayReceive===share&&!busy&&!relayBusy&&!relayArchive&&!relayFilesForZip&&share.items.every((item,i)=>item.checked===plan.files.some(f=>f.index===i)))receiveAll()});
  if(writer)try{await writer.abort()}catch{}$('receiveInfo').textContent=relayError(e);setInfo('İndirme tamamlanamadı: '+relayError(e));notify(relayError(e))}
  finally{$('receiveList').inert=false;if(saved){
    if(share.cacheKey)tempClear(share.cacheKey).catch(()=>{});

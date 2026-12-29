@@ -89,7 +89,19 @@ Tümünü al|Receive all
 Bağlantı servisi başlatılıyor…|Connecting…
 İki cihazda da uygulama açık olmalı.|Keep the app open on both devices.
 Ayır|Disconnect
-Cihazı QR ile bağla|Pair with QR
+QR oluştur|Show QR
+QR okut|Scan QR
+Galeriden seç|Choose image
+Kamerayı aç|Open camera
+Kamera açılıyor…|Starting camera…
+QR kodun tamamını kameraya göster.|Keep the entire QR code in view.
+Görüntüler yalnızca bu cihazda işlenir.|Images are processed only on this device.
+Kamera durdu. Yeniden açabilirsin.|Camera stopped. You can restart it.
+Geçerli bir B90 kodu okut.|Scan a valid B90 code.
+Diğer cihazın QR kodunu okut.|Scan the other device’s QR code.
+Kamera açılamadı. Kamera iznini kontrol et veya galeriden bir QR görseli seç.|Check camera permissions or select a QR image from your gallery.
+Bağlantı hazır değil. Mevcut bağlantıyı kontrol et.|Check your current connection first.
+Bu görselde geçerli bir B90 kodu bulunamadı.|No valid B90 code found in this image.
 Dosya isteme bağlantısı oluştur|Create a file request link
 Kodu kopyala|Copy code
 Bağlantı kodunu göster|Show code
