@@ -17,7 +17,13 @@ try{const alt=sessionStorage.getItem('b90-tab-id');if(/^b90-[a-f0-9]{24}$/.test(
 let peerRecovery=0,connectDeadline,linkInitiator=false;
 let peer, link=null, invite=null, inviteUntil=0, retryTimer, autoTarget=lsget('last',''), lastManual=false, approved=false, connectedName='', pairing=false, pending=new Map(), queue=[], busy=false, paused=false, incomingBusy=0, selectedUrls=[], receivedRecords=[], toastTimer, statsTimer, startTime=0, previousTick=0, previousBytes=0, speed=0, installEvent, dbPromise, storageOK=false, handshakeEpoch=0;
 const notify=s=>{window.pushNotice?.(s);clearTimeout(toastTimer);$('toast').textContent=s;$('toast').hidden=false;toastTimer=setTimeout(()=>$('toast').hidden=true,4200)};
-function status(s,kind=''){ $('status').textContent=s;$('signal').className='signal '+kind;refresh(); }
+function idleTransfer(){
+ if(!$('transferPanel').hasAttribute('data-idle'))return;
+ $('info').textContent=pairing?'Cihazlar bağlanıyor. Henüz veri aktarılmadı.':
+  approved?'Bağlantı hazır. Dosya bekleniyor.':
+  'Dosya gönderdiğinde veya aldığında ilerlemeyi burada görebilirsin.'
+}
+function status(s,kind=''){ idleTransfer(); $('status').textContent=s;$('signal').className='signal '+kind;refresh(); }
 function setTheme(v){theme=v;document.documentElement.dataset.theme=v;$('theme').replaceChildren(window.uiIcon(v==='dark'?'sun':'moon'));$('theme').setAttribute('aria-label',v==='dark'?'Aydınlık moda geç':'Karanlık moda geç');document.querySelector('meta[name=theme-color]').content=v==='dark'?'#131512':'#f3f5ed';lsset('theme',v)}
 function page(p){document.body.dataset.view=p;for(const el of document.querySelectorAll('.page'))el.hidden=el.id!=='page-'+p;for(const el of document.querySelectorAll('.tab')){const active=el.dataset.page===p;el.classList.toggle('active',active);el.setAttribute('aria-current',active?'page':'false')}if(p==='library')renderLibrary();window.onPage5?.(p);if(p==='settings')storageInfo();if(p==='history')renderHistory()}
 let transferMode='link';
@@ -67,7 +73,7 @@ window.addEventListener('pageshow',e=>{if(e.persisted)foreground()});
 window.addEventListener('online',foreground);
 
 function progress(done,total,reset=false,finished=false){
- $('transferPanel').hidden=false;const now=performance.now();
+ $('transferPanel').removeAttribute('data-idle');const now=performance.now();
  if(reset){startTime=previousTick=now;previousBytes=done;transferBase=done;speed=0;clearCompletion()}
  if(done<previousBytes){previousBytes=done;previousTick=now}
  if(now-previousTick>=300){const instantaneous=Math.max(0,done-previousBytes)*1000/(now-previousTick);speed=speed?speed*.5+instantaneous*.5:instantaneous;previousBytes=done;previousTick=now}
@@ -149,7 +155,11 @@ async function copy(s){if(!s)throw Error('Önce QR oluştur');try{await navigato
 function requestApproval(remote){return new Promise(resolve=>{const dlg=$('permission');$('permissionText').textContent=remote+' bu cihaza bağlanmak istiyor.';$('remember').checked=true;let settled=false;const finish=(ok)=>{if(settled)return;settled=true;clearTimeout(timer);dlg.oncancel=null;dlg.onclose=null;const remember=$('remember').checked;dlg.close();resolve({ok,remember})};$('allow').onclick=()=>finish(true);$('deny').onclick=()=>finish(false);dlg.oncancel=e=>{e.preventDefault();finish(false)};dlg.onclose=()=>finish(false);const timer=setTimeout(()=>finish(false),60000);dlg.showModal()})}
 function wire(c,msg){if(c!==link||!c.open)throw Error('Bağlantı kesildi');c.send(msg)}
 function rejectPending(message){for(const v of pending.values()){clearTimeout(v.timer);v.reject(Error(message))}pending.clear()}
-function disconnect(manual=false){clearTimeout(probeTimer);if(manual){wanted='';retryRound=0}releaseScreen();if(link)link.quickParts=null;clearTimeout(connectDeadline);handshakeEpoch++;if(manual){retryDirect=null;lastManual=true;clearTimeout(retryTimer)}const c=link;link=null;approved=pairing=false;connectedName='';invalidStats();if(c)try{c.close()}catch{}rejectPending('Bağlantı kesildi');if($('permission').open)$('permission').close();status(peer?.open?'Cihaz bağlı değil':'Doğrudan bağlantı servisi bekleniyor');$('network').textContent='Paylaşım bağlantısı eşleştirme gerektirmez.';renderTrusted();if(!manual)scheduleRetry()}
+function disconnect(manual=false){clearTimeout(probeTimer);if(manual){wanted='';retryRound=0}releaseScreen();if(link?.b90Incoming&&!busy&&!relayBusy){
+  setInfo(manual?'Dosya alımı durdu.':'Dosya alımı kesildi. Yeniden bağlantı bekleniyor.');
+  $('speed').textContent=$('eta').textContent='—';$('speedMbps').textContent=''
+ }
+ if(link)link.quickParts=null;clearTimeout(connectDeadline);handshakeEpoch++;if(manual){retryDirect=null;lastManual=true;clearTimeout(retryTimer)}const c=link;link=null;approved=pairing=false;connectedName='';invalidStats();if(c)try{c.close()}catch{}rejectPending('Bağlantı kesildi');if($('permission').open)$('permission').close();status(peer?.open?'Cihaz bağlı değil':'Doğrudan bağlantı servisi bekleniyor');$('network').textContent='Paylaşım bağlantısı eşleştirme gerektirmez.';renderTrusted();if(!manual)scheduleRetry()}
 // Probe the approved channel on wake. An "open" channel can survive a page
 // freeze in JS even when the network route has already been discarded.
 let probeTimer,signalTimer,retryRound=0,wanted='',signalRefreshed=false;

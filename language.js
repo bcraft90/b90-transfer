@@ -117,6 +117,11 @@ Bağlantı kodunu göster|Show code
 Büyük dosyalarda doğrudan aktarımı kullan. Ağ izin vermezse paylaşım bağlantısı oluştur.|Use direct transfer for large files. If the network blocks it, create a share link.
 Aktarım durumu|Transfer status
 Dosya seç.|Choose a file.
+Dosya gönderdiğinde veya aldığında ilerlemeyi burada görebilirsin.|Progress appears here when you send or receive files.
+Cihazlar bağlanıyor. Henüz veri aktarılmadı.|Connecting devices. No data transferred yet.
+Bağlantı hazır. Dosya bekleniyor.|Connected. Waiting for files.
+Dosya alımı durdu.|File reception stopped.
+Dosya alımı kesildi. Yeniden bağlantı bekleniyor.|Transfer interrupted. Waiting to reconnect.
 Aktarılan|Transferred
 Anlık hız|Current speed
 Ortalama hız|Average speed

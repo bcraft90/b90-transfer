@@ -68,7 +68,7 @@ footer{flex-wrap:wrap;gap:10px}
 @media(prefers-reduced-motion:no-preference){
  .page:not([hidden]),#desk5[open],.file-card{animation:enter5 .24s ease-out}
  @keyframes enter5{from{opacity:.15;transform:translateY(8px) scale(.99)}to{opacity:1;transform:none}}
- body:has(#transferPanel:not([hidden]):not(.transfer-done)) #drop .drop-icon{animation:pulse5 1.4s ease-in-out infinite}
+ body:has(#transferPanel:not([data-idle]):not(.transfer-done)) #drop .drop-icon{animation:pulse5 1.4s ease-in-out infinite}
  @keyframes pulse5{50%{transform:translateY(-6px);box-shadow:0 4px 24px #ceff3433}}
 }
 .file-thumb[data-kind=pdf] .file-placeholder{color:#e36d76}
@@ -131,3 +131,5 @@ footer{flex-wrap:wrap;gap:10px}
  #received .manage5{padding:0 2px;gap:0}
 }
 @media(max-width:350px){#received,.galleryOps{grid-template-columns:1fr}}
+
+#transferPanel[data-idle] #chart{display:none}
