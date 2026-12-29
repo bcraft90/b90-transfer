@@ -90,6 +90,7 @@ async function getBlob(rec){
  const file=new Blob(item.parts,{type:rec.type||'application/octet-stream'});if(file.size!==rec.size)throw Error('Dosya eksik');return file
 }
 async function removeRecord(rec){
+ if(quickFile?.key===rec.key)quickFile=null;
  if(volatileFiles.has(rec.key)){volatileFiles.delete(rec.key);return}
  await diskRemove(rec)
 }
@@ -110,7 +111,7 @@ async function copy(s){if(!s)throw Error('Önce QR oluştur');try{await navigato
 function requestApproval(remote){return new Promise(resolve=>{const dlg=$('permission');$('permissionText').textContent=remote+' bu cihaza bağlanmak istiyor.';$('remember').checked=true;let settled=false;const finish=(ok)=>{if(settled)return;settled=true;clearTimeout(timer);dlg.oncancel=null;dlg.onclose=null;const remember=$('remember').checked;dlg.close();resolve({ok,remember})};$('allow').onclick=()=>finish(true);$('deny').onclick=()=>finish(false);dlg.oncancel=e=>{e.preventDefault();finish(false)};dlg.onclose=()=>finish(false);const timer=setTimeout(()=>finish(false),60000);dlg.showModal()})}
 function wire(c,msg){if(c!==link||!c.open)throw Error('Bağlantı kesildi');c.send(msg)}
 function rejectPending(message){for(const v of pending.values()){clearTimeout(v.timer);v.reject(Error(message))}pending.clear()}
-function disconnect(manual=false){clearTimeout(connectDeadline);handshakeEpoch++;if(manual){retryDirect=null;lastManual=true;clearTimeout(retryTimer)}const c=link;link=null;approved=pairing=false;connectedName='';invalidStats();if(c)try{c.close()}catch{}rejectPending('Bağlantı kesildi');if($('permission').open)$('permission').close();status(peer?.open?'Cihaz bağlı değil':'Doğrudan bağlantı servisi bekleniyor');$('network').textContent='Paylaşım bağlantısı eşleştirme gerektirmez.';renderTrusted();if(!manual)scheduleRetry()}
+function disconnect(manual=false){releaseScreen();if(link)link.quickParts=null;clearTimeout(connectDeadline);handshakeEpoch++;if(manual){retryDirect=null;lastManual=true;clearTimeout(retryTimer)}const c=link;link=null;approved=pairing=false;connectedName='';invalidStats();if(c)try{c.close()}catch{}rejectPending('Bağlantı kesildi');if($('permission').open)$('permission').close();status(peer?.open?'Cihaz bağlı değil':'Doğrudan bağlantı servisi bekleniyor');$('network').textContent='Paylaşım bağlantısı eşleştirme gerektirmez.';renderTrusted();if(!manual)scheduleRetry()}
 function scheduleRetry(){clearTimeout(retryTimer);if(auto&&!lastManual&&autoTarget&&trusted[autoTarget]&&peer?.open&&!link){retryTimer=setTimeout(()=>{if(!link&&peer?.open&&auto&&trusted[autoTarget])connectTo(autoTarget,trusted[autoTarget].secret,true)},id<autoTarget?4000:8500)}}
 function connectTo(rid,secret,isTrusted=false){if(!peer?.open||approved||pairing||rid===id){notify('Bağlantı hazır değil veya cihaz zaten bağlı');return}lastManual=false;try{attach(peer.connect(rid,{reliable:true,serialization:'binary',metadata:{v:2}}),true,secret,isTrusted)}catch(e){status(e.message,'bad');scheduleRetry()}}
 function attach(c,initiator,secret,isTrusted=false){
@@ -120,13 +121,13 @@ function attach(c,initiator,secret,isTrusted=false){
  const fail=m=>{if(link!==c)return;clearTimeout(timeout);notify(m);disconnect(true)};
  const ready=()=>{if(link!==c||epoch!==handshakeEpoch)return;clearTimeout(timeout);clearTimeout(connectDeadline);approved=true;pairing=false;connectedName=remoteName;if(keep)rememberDevice(c.peer,remoteName,shared);invalidateInvite();status(remoteName+' bağlandı','good');$('network').textContent='Şifreli WebRTC bağlantısı';renderTrusted();startStats(c);if(auto&&retryDirect?.id===c.peer&&keep&&paused&&retryDirect.files.every((f,i)=>queue[i]===f)&&queue.length===retryDirect.files.length&&transferMode==='direct'){retryDirect=null;setTimeout(()=>{if(approved&&link===c&&paused&&!busy&&transferMode==='direct')sendAll()},100)}
  if(paused&&queue.length)setInfo('Bağlantı geri geldi. Devam etmek için gönder butonuna bas.');};
- c.on('open',()=>{clearTimeout(connectDeadline);status('Bağlantı onayı bekleniyor…');try{wire(c,{kind:'hello',v:2,nonce,name,wireFormat:'base64-v1',fastBatch:1})}catch(e){fail(e.message)}});
+ c.on('open',()=>{clearTimeout(connectDeadline);status('Bağlantı onayı bekleniyor…');try{wire(c,{kind:'hello',v:2,nonce,name,wireFormat:'base64-v1',fastBatch:1,binaryBatch:1})}catch(e){fail(e.message)}});
  c.on('close',()=>{clearTimeout(timeout);if(link===c){notify('Cihaz bağlantısı kesildi');disconnect(false)}});c.on('error',e=>{clearTimeout(timeout);if(link===c){notify('Bağlantı hatası: '+(e.message||e));disconnect(false)}});
  c.on('data',d=>{chain=chain.then(async()=>{
   if(link!==c||epoch!==handshakeEpoch||!d||typeof d!=='object')return;
   if(approved){await handleData(c,d);return}
   if(d.kind==='hello'&&stage==='hello'&&d.v===2&&/^[a-f0-9]{32}$/.test(d.nonce)){
-    c.b90Base64=d.wireFormat==='base64-v1';c.b90Fast=d.fastBatch===1;remoteNonce=d.nonce;remoteName=cleanName(d.name,40);stage='proof';
+    c.b90Base64=d.wireFormat==='base64-v1';c.b90Fast=d.fastBatch===1;c.b90Binary=c.b90Fast&&d.binaryBatch===1;remoteNonce=d.nonce;remoteName=cleanName(d.name,40);stage='proof';
     if(initiator)wire(c,{kind:'proof',mac:await proof(shared,id,c.peer,nonce,remoteNonce)});
   }else if(d.kind==='proof'&&stage==='proof'&&typeof d.mac==='string'){
     if(initiator){if(d.mac!==await proof(shared,c.peer,id,remoteNonce,nonce))return fail('Cihaz kimliği doğrulanamadı');keep=d.remember===true;wire(c,{kind:'ready'});ready()}
@@ -151,7 +152,38 @@ function initPeer(){try{if(!window.Peer)throw Error('Bağlantı kütüphanesi y�
  peer.on('error',e=>{if(e.type==='unavailable-id'&&peerRecovery<2){peerRecovery++;try{peer.destroy()}catch{};id='b90-'+random(12);try{sessionStorage.setItem('b90-tab-id',id)}catch{};setTimeout(initPeer,300);return}if(e.type==='unavailable-id'){status('Doğrudan bağlantı kullanılamıyor','bad');return}if(e.type==='peer-unavailable'){if(link&&!approved)disconnect(false);status('Diğer cihaz çevrimdışı','bad');$('network').textContent='Diğer cihazı aç veya paylaşım bağlantısını kullan.';scheduleRetry();return}notify('Bağlantı servisi: '+(e.message||e));if(!approved)status('Bağlantı servisi hatası','bad')})
  }catch(e){status(e.message,'bad')}}
 function historyReplace(){window.history.replaceState(null,'',location.pathname+location.search)}
-function rpc(c,kind,payload){return new Promise((resolve,reject)=>{const req=random(8);const timer=setTimeout(()=>{pending.delete(req);reject(Error('Alıcı yanıt vermedi'))},45000);pending.set(req,{resolve,reject,timer});try{wire(c,{kind,req,...payload})}catch(e){clearTimeout(timer);pending.delete(req);reject(e)}})}
+// Do not let a stuck RTC queue spin forever. Count only actual drain as progress.
+async function waitForDrain(c,limit){
+ const dc=c.dataChannel;if(!dc||dc.bufferedAmount<=limit)return;
+ let last=dc.bufferedAmount,stamp=performance.now();
+ while(dc.bufferedAmount>limit){
+  if(!approved||paused||c!==link||!c.open)throw Error('Bağlantı kesildi/duraklatıldı');
+  if(dc.bufferedAmount<last){stamp=performance.now();last=dc.bufferedAmount}
+  if(performance.now()-stamp>15000)throw Error('Bağlantı ilerlemiyor. İki cihazda da aktarım ekranını açık tut');
+  await sleep(16)
+ }
+}
+// Keep the screen awake only while bytes are moving, including on the receiver.
+let awake,requesting=false,awakeTimer,activeUntil=0;
+function keepScreen(){
+ if(!navigator.wakeLock)return;
+ activeUntil=Date.now()+25000;clearTimeout(awakeTimer);
+ awakeTimer=setTimeout(releaseScreen,25000);
+ if(awake||requesting||document.hidden)return;
+ requesting=true;navigator.wakeLock.request('screen').then(lock=>{
+  if(Date.now()>=activeUntil){lock.release().catch(()=>{});return}
+  awake=lock;lock.addEventListener('release',()=>{if(awake===lock)awake=null})
+ }).catch(()=>{}).finally(()=>{requesting=false})
+}
+function releaseScreen(){clearTimeout(awakeTimer);activeUntil=0;awake?.release().catch(()=>{});awake=null}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&Date.now()<activeUntil)keepScreen()});
+function rpc(c,kind,payload){return new Promise((resolve,reject)=>{const req=random(8);const p={resolve,reject,kind};
+ const expire=()=>{pending.delete(req);reject(Error('Alıcı yanıt vermedi. İki cihazda da aktarım ekranını açık tut'))};
+ p.arm=()=>{clearTimeout(p.timer);p.timer=setTimeout(expire,kind==='batch'?20000:15000)};
+ p.arm();pending.set(req,p);try{wire(c,{kind,req,...payload})}catch(e){clearTimeout(p.timer);pending.delete(req);reject(e)}})}
+// Retain only the last small verified file for the immediate Download gesture.
+// Persist every block as usual. Resumed, large and repeated files use the archive.
+let quickFile=null;
 function fileKey(peerId,fid){return peerId+':'+fid}
 function validMeta(m){return m&&typeof m.fid==='string'&&/^[a-f0-9]{64}$/.test(m.fid)&&Number.isSafeInteger(m.size)&&m.size>=0&&m.size<=MAX_FILE}
 async function handleData(c,d){
@@ -165,15 +197,25 @@ async function handleData(c,d){
    let rec,readError;try{rec=await readRecord(key)}catch(e){readError=e}if(rec?.deleted)throw Error('Bu dosya alıcının çöp kutusunda. Önce geri yükle veya kalıcı olarak sil.');if(rec&&(rec.size!==m.size||(rec.originalName||rec.name)!==cleanName(m.name)||(rec.originalFolder||rec.folder)!==cleanName(m.folder,60)))throw Error('Dosya bilgisi uyuşmuyor');
    if(!rec?.finished&&m.size>MEMORY_CAP)await checkSpace(m.size-(rec?.offset||0));
    if(!rec){rec={key,fid:m.fid,name:cleanName(m.name),type:String(m.type||'').slice(0,100),size:m.size,folder:cleanName(m.folder,60),offset:0,finished:false,updated:Date.now(),device:connectedName};if(readError)await inMemory(rec,readError);else await saveRecord(rec)}
-   c.b90Incoming=rec;setInfo(rec.name+' alınıyor');if(!busy)progress(rec.offset,rec.size,true);answer(true,{offset:rec.offset,finished:rec.finished})
+   quickFile=null;
+   c.quickParts=!rec.offset&&!rec.finished&&rec.size<=16*1024**2?[]:null;
+   c.b90Incoming=rec;keepScreen();setInfo(rec.name+' alınıyor');if(!busy)progress(rec.offset,rec.size,true);answer(true,{offset:rec.offset,finished:rec.finished})
   }else if(d.kind==='block'||d.kind==='batch'){
    const fast=d.kind==='batch';if(fast&&!c.b90Fast)throw Error('Desteklenmeyen aktarım modu');const max=fast?FAST_BLOCK:BLOCK;const data=await fromWire(d,max);if(!/^[a-f0-9]{64}$/.test(d.fid)||!Number.isSafeInteger(d.offset)||data.byteLength<1||data.byteLength>max)throw Error('Geçersiz veri parçası');
    const key=fileKey(c.peer,d.fid),rec=c.b90Incoming?.key===key?c.b90Incoming:await readRecord(key);if(!rec||rec.finished||d.offset!==rec.offset||d.offset+data.byteLength>rec.size)throw Error('Parça sırası uyuşmuyor');
-   if(await digest(data)!==d.hash)throw Error('Parça doğrulanamadı');await saveBlock(rec,d.offset,data);const offset=d.offset+data.byteLength;rec.offset=offset;c.b90Incoming=rec;if(!busy)progress(offset,rec.size);answer(true,{offset})
+   if(await digest(data)!==d.hash)throw Error('Parça doğrulanamadı');await saveBlock(rec,d.offset,data);
+   if(c.quickParts&&c.b90Incoming===rec){
+    if(c.quickParts.length<128)c.quickParts.push(data);else c.quickParts=null
+   }
+   const offset=d.offset+data.byteLength;rec.offset=offset;c.b90Incoming=rec;keepScreen();if(!busy)progress(offset,rec.size);answer(true,{offset})
   }else if(d.kind==='finish'){
    const key=fileKey(c.peer,d.fid),rec=c.b90Incoming?.key===key?c.b90Incoming:await readRecord(key);if(!rec||rec.offset!==rec.size)throw Error('Dosya eksik');
    if(!rec.finished){rec.finished=true;rec.updated=Date.now();await saveRecord(rec);log('in',rec.name,rec.size,rec.folder,rec.device)}
-   c.b90Incoming=null;answer(true,{finished:true});if(!busy){showCompletion(rec.name,rec.temporary?'Geçici · Kapatmadan indir':fmt(rec.size)+' · İndirmeye hazır',()=>download(rec),'Dosyayı indir',()=>page('library'));setInfo(rec.name+(rec.temporary?' geçici olarak alındı. Sayfayı kapatmadan indir.':' alındı ve kaydedildi'));progress(rec.size,rec.size,false,true)}await refreshLibrary()
+   if(c.quickParts&&c.b90Incoming===rec&&link===c){
+    const blob=new Blob(c.quickParts,{type:rec.type||'application/octet-stream'});
+    if(blob.size===rec.size)quickFile={key:rec.key,blob}
+   }
+   c.quickParts=null;c.b90Incoming=null;answer(true,{finished:true});if(!busy)releaseScreen();if(!busy){showCompletion(rec.name,rec.temporary?'Geçici · Kapatmadan indir':fmt(rec.size)+' · İndirmeye hazır',()=>download(rec),'Dosyayı indir',()=>page('library'));setInfo(rec.name+(rec.temporary?' geçici olarak alındı. Sayfayı kapatmadan indir.':' alındı ve kaydedildi'));progress(rec.size,rec.size,false,true)}void refreshLibrary()
   }else throw Error('Bilinmeyen aktarım komutu')
  }catch(e){try{answer(false,null,e.name==='QuotaExceededError'?'Alıcı depolama kotası dolu':e.message)}catch{}}
 }
@@ -189,18 +231,25 @@ async function fingerprint(f,folder){let saved=fingerprintCache.get(f);if(!saved
  const tasks=[];for(let start=p;start<Math.min(p+4*BLOCK,f.size);start+=BLOCK)tasks.push(f.slice(start,start+BLOCK).arrayBuffer().then(digest));
  hashes.push(...await Promise.all(tasks));if(p%(32*BLOCK)===0)setInfo(f.name+' · Dosya kimliği doğrulanıyor '+Math.round(100*p/Math.max(1,f.size))+'%')}saved=await digest(encoder.encode(hashes.join('')));fingerprintCache.set(f,saved)}return digest(encoder.encode(JSON.stringify([f.name,f.size,f.lastModified,folder,saved])))}
 async function sendFast(c,f,fid,offset,onAck){
+ // Two MiB of binary data in flight, with smaller initial acknowledgements on mobile.
+ const binary=c.b90Binary,block=binary?BLOCK/2:FAST_BLOCK;
+ const slow=navigator.connection?.saveData||['slow-2g','2g','3g'].includes(navigator.connection?.effectiveType);
+ const windowSize=slow?(binary?2:1):(binary?8:FAST_WINDOW);
  let planned=offset,acked=offset;const pool=[];const interrupted=()=>paused||!approved||link!==c;
- async function waitFirst(){const task=pool.shift(),result=await task.promise;if(!result.ok)throw result.error;if(result.value?.offset!==task.end)throw Error('Aktarım parçası onaylanmadı');acked=task.end;onAck(task.end-task.start)}
+ async function waitFirst(){const task=pool.shift(),result=await task.promise;if(!result.ok)throw result.error;if(result.value?.offset!==task.end)throw Error('Aktarım parçası onaylanmadı');acked=task.end;
+  // A slow but advancing connection should not time out queued blocks.
+  for(const p of pending.values())if(p.kind==='batch')p.arm();
+  keepScreen();onAck(task.end-task.start)}
  try{
   while(planned<f.size||pool.length){
-   while(planned<f.size&&pool.length<FAST_WINDOW&&!interrupted()){
-    while(c.dataChannel?.bufferedAmount>4*1024**2&&!interrupted())await sleep(15);
+   while(planned<f.size&&pool.length<windowSize&&!interrupted()){
+    await waitForDrain(c,binary?1536*1024:4*1024**2);
     if(interrupted())break;
-    const start=planned,data=await f.slice(start,start+FAST_BLOCK).arrayBuffer(),hash=await digest(data);
+    const start=planned,data=await f.slice(start,start+block).arrayBuffer(),hash=await digest(data);
     if(interrupted())break;
     planned=start+data.byteLength;
     // Acknowledgements represent verified and committed receiver bytes.
-    const promise=rpc(c,'batch',{fid,offset:start,data64:toWire64(data),hash}).then(value=>({ok:true,value}),error=>({ok:false,error}));
+    const promise=rpc(c,'batch',{fid,offset:start,...(binary?{data}:{data64:toWire64(data)}),hash}).then(value=>({ok:true,value}),error=>({ok:false,error}));
     pool.push({start,end:planned,promise})
    }
    if(pool.length)await waitFirst();else if(interrupted())break;
@@ -208,30 +257,37 @@ async function sendFast(c,f,fid,offset,onAck){
   if(interrupted()||acked!==f.size)throw Error('Aktarım duraklatıldı veya bağlantı kesildi');
  }finally{await Promise.all(pool.map(x=>x.promise))}
 }
-async function sendAll(){if(busy||!approved||!queue.length)return;busy=true;paused=false;retryDirect=null;refresh();const c=link;let completed=0;let remaining=[...queue];try{
- const files=[];for(const raw of remaining){if(paused)throw Error('Aktarım duraklatıldı');if(raw.size>MAX_FILE)throw Error(raw.name+' 8 GB sınırını aşıyor');const f=await convertIfNeeded(raw);files.push({raw,f,folder:folderOf(raw)})}
- const total=files.reduce((s,x)=>s+x.f.size,0);let done=0;progress(0,total,true);
- for(const {raw,f,folder} of files){
+async function sendAll(){if(busy||!approved||!queue.length)return;busy=true;paused=false;keepScreen();retryDirect=null;refresh();const c=link;let completed=0;let remaining=[...queue];try{
+ let total=remaining.reduce((sum,f)=>sum+f.size,0),done=0;progress(0,total,true);const count=remaining.length;
+ for(const raw of [...remaining]){if(paused)throw Error('Aktarım duraklatıldı');if(raw.size>MAX_FILE)throw Error(raw.name+' 8 GB sınırını aşıyor');const f=await convertIfNeeded(raw),folder=folderOf(raw);total+=f.size-raw.size;keepScreen();
   if(paused||!approved||link!==c)throw Error('Aktarım duraklatıldı veya bağlantı kesildi');
-  const fid=await fingerprint(f,folder);setInfo(f.name+' · '+(completed+1)+'/'+files.length);
+  const fid=await fingerprint(f,folder);setInfo(f.name+' · '+(completed+1)+'/'+count);
   let response=await rpc(c,'prepare',{meta:{fid,name:f.name,type:f.type,size:f.size,folder}});
   let offset=response?.offset;if(!Number.isSafeInteger(offset)||offset<0||offset>f.size||(response.finished&&offset!==f.size))throw Error('Alıcı geçersiz konum döndürdü');done+=offset;transferBase+=offset;previousBytes+=offset;progress(done,total);
   if(!response.finished){
    if(c.b90Fast&&c.b90FastSend!==false){
      let acknowledged=offset;
      try{await sendFast(c,f,fid,offset,n=>{acknowledged+=n;done+=n;progress(done,total)});offset=acknowledged}
-     catch(e){if(paused||!approved||link!==c)throw e;c.b90FastSend=false;setInfo('Uyumlu aktarım yoluna geçiliyor…');const resume=await rpc(c,'prepare',{meta:{fid,name:f.name,type:f.type,size:f.size,folder}});if(!Number.isSafeInteger(resume?.offset)||resume.offset<acknowledged||resume.offset>f.size)throw e;done+=resume.offset-acknowledged;offset=resume.offset;progress(done,total)}
+     catch(e){
+       if(paused||!approved||link!==c)throw e;
+       const binaryRetry=c.b90Binary;c.b90Binary=false;c.b90FastSend=binaryRetry;
+       setInfo('Uyumlu aktarım yoluna geçiliyor…');
+       const resume=await rpc(c,'prepare',{meta:{fid,name:f.name,type:f.type,size:f.size,folder}});
+       if(!Number.isSafeInteger(resume?.offset)||resume.offset<acknowledged||resume.offset>f.size)throw e;
+       done+=resume.offset-acknowledged;offset=resume.offset;progress(done,total);
+       if(binaryRetry&&offset<f.size){await sendFast(c,f,fid,offset,n=>{offset+=n;done+=n;progress(done,total)})}
+     }
    }
-   while(offset<f.size){if(paused||!approved||link!==c)throw Error('Aktarım duraklatıldı veya bağlantı kesildi');while(c.dataChannel?.bufferedAmount>2*1024**2){if(!approved||paused||link!==c)throw Error('Bağlantı kesildi/duraklatıldı');await sleep(30)}
+   while(offset<f.size){if(paused||!approved||link!==c)throw Error('Aktarım duraklatıldı veya bağlantı kesildi');await waitForDrain(c,2*1024**2);
     const data=await f.slice(offset,offset+(c.b90Base64?WIRE_BLOCK:BLOCK)).arrayBuffer(),hash=await digest(data),ans=await rpc(c,'block',{fid,offset,...(c.b90Base64?{data64:toWire64(data)}:{data}),hash});
     if(ans?.offset!==offset+data.byteLength)throw Error('Aktarım parçası onaylanmadı');offset=ans.offset;done+=data.byteLength;progress(done,total)
    }
    await rpc(c,'finish',{fid});
   }else await rpc(c,'finish',{fid});
-  window.countEvent?.('direct',f.size);completed++;remaining=remaining.filter(x=>x!==raw);queue=remaining.slice();log('out',f.name,f.size,folder,connectedName);renderQueue();
+  window.countEvent?.('direct',f.size);completed++;remaining=remaining.filter(x=>x!==raw);queue=remaining.slice();log('out',f.name,f.size,folder,connectedName);$('selection').textContent=completed+' / '+count+' dosya gönderildi';
  }
  paused=false;progress(total,total,false,true);setInfo(completed+' dosya başarıyla gönderildi');notify('Aktarım tamamlandı');
- }catch(e){if(!paused&&!lastManual&&trusted[c.peer]&&(!c.open||link!==c))retryDirect={id:c.peer,files:[...queue]};paused=true;setInfo('Durdu: '+e.message+'. Kaldığın yerden devam edebilirsin.');notify(e.message)}finally{busy=false;renderQueue()}}
+ }catch(e){if(!paused&&!lastManual&&trusted[c.peer]&&(!c.open||link!==c))retryDirect={id:c.peer,files:[...queue]};paused=true;setInfo('Durdu: '+e.message+'. Kaldığın yerden devam edebilirsin.');notify(e.message)}finally{busy=false;releaseScreen();renderQueue()}}
 async function refreshLibrary(){try{receivedRecords=(await records()).filter(r=>r.finished).sort((a,b)=>b.updated-a.updated);$('countBadge').textContent=receivedRecords.filter(r=>!r.deleted).length;if(!packing)$('zip').disabled=!receivedRecords.length;const v=$('filter').value;$('filter').replaceChildren(new Option('Tümü',''));for(const f of [...new Set([...lsget('folders',[]),...receivedRecords.map(r=>r.folder)])].sort())$('filter').append(new Option(f,f));$('filter').value=[...$('filter').options].some(o=>o.value===v)?v:'';$('libraryInfo').textContent=receivedRecords.filter(r=>!r.deleted).length+' dosya · '+fmt(receivedRecords.filter(r=>!r.deleted).reduce((s,r)=>s+r.size,0));if(!$('page-library').hidden)await renderLibrary()}catch(e){notify('Arşiv açılamadı: '+e.message)}}
 let libraryRender=0,packing=false;
 const picked=new Set(),visibleFiles=()=>window.orderLibrary(receivedRecords.filter(r=>(!$('filter').value||r.folder===$('filter').value)&&r.name.toLocaleLowerCase('tr').includes($('searchFiles').value.trim().toLocaleLowerCase('tr'))));
@@ -268,6 +324,7 @@ async function viewRecord(r){try{if(r.size>500*1024**2){notify('Büyük video/do
  else if(b.type.startsWith('image/')){media=element('img');media.alt=r.name;media.src=viewerUrl}else if(b.type.startsWith('video/')){media=element('video');media.controls=true;media.playsInline=true;media.src=viewerUrl}else if(r.name.endsWith('.txt')&&r.size<300000){media=element('div');const text=await b.text();media.append(element('pre','',text),btn('Kopyala','secondary',()=>copy(text)))}else{media=element('p','','Bu dosya türü ön izlenemiyor. İndirerek açabilirsin.')}$('viewerName').textContent=r.name;$('viewerMedia').append(media);$('viewer').showModal()}catch(e){notify('Ön izleme başarısız: '+e.message)}}
 function saveBlob(blob,name){const a=element('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),120000)}
 async function download(r){try{
+ if(quickFile?.key===r.key&&quickFile.blob.size===r.size){saveBlob(quickFile.blob,r.name);return}
  if(r.size>=100*1024**2&&window.showSaveFilePicker){
   let stream;
   try{
