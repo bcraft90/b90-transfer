@@ -1,7 +1,7 @@
 'use strict';
 // Public share flow. The server only receives encrypted bytes and expiring capabilities.
 const RELAY_MIB=1024*1024, GUEST_LIMIT=500*RELAY_MIB, MEMBER_LIMIT=750*RELAY_MIB, RELAY_MAX=MEMBER_LIMIT, RELAY_CHUNK=4*RELAY_MIB, LEGACY_RELAY_CHUNK=3*RELAY_MIB;
-const parallelism=()=>/iPhone|iPad|Android|Huawei/i.test(navigator.userAgent)?4:6;
+const parallelism=lanes;
 function shareLimit(){return window.b90Account?MEMBER_LIMIT:GUEST_LIMIT}
 let relayShare=null, relayReceive=null, relayArchive=null, relayBusy=false, relayReady=false, relayDraft=null;
 const relayDecoder=new TextDecoder();
@@ -30,7 +30,7 @@ function toShare(s){
  const [token,secret,...rest]=candidate.split('~');if(rest.length||!(/^[a-f0-9]{64}$/.test(secret||''))||!(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token||'')))throw Error('Geçersiz paylaşım bağlantısı');
  let info;try{const t=token.split('.')[0],decoded=atob(t.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(t.length/4)*4,'='));info=JSON.parse(decoded)}catch{throw Error('Geçersiz paylaşım bağlantısı')}
  if(info.mode!=='r'||!(/^[a-f0-9]{32}$/.test(info.id))||!Number.isSafeInteger(info.size)||info.size<0||info.size>RELAY_MAX||!Number.isFinite(info.exp)||Date.now()>info.exp)throw Error('Bağlantı geçersiz veya süresi dolmuş.');
- return {read:token,secret,id:info.id,size:info.size,expires:info.exp,chunk:info.v===4?RELAY_CHUNK:LEGACY_RELAY_CHUNK}
+ return {once:info.once,locked:info.locked,track:info.track,read:token,secret,id:info.id,size:info.size,expires:info.exp,chunk:info.v===4?RELAY_CHUNK:LEGACY_RELAY_CHUNK}
 }
 function isShareInput(s){try{if(/^https?:\/\//i.test(s.trim()))return !!new URLSearchParams(new URL(s.trim()).hash.slice(1)).get('share');return s.trim().startsWith('#share=')||/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+~[a-f0-9]{64}$/.test(s.trim())}catch{return false}}
 function displayShare(r){
@@ -51,7 +51,7 @@ function putViaServer(session,index,encrypted,onProgress){return new Promise((re
 })}
 async function putDirect(session,index,data,onProgress){
  if(!session.tokens?.[index]||directDisabled)throw Error('Doğrudan depolama hazır değil');
- const {path,token}=session.tokens[index],sdk=await (blobImport??=import('./blob-client.js?v=3.3.1'));
+ const {path,token}=session.tokens[index],sdk=await (blobImport??=import('./blob-client.js?v=4.0.0'));
  const one=async access=>{const ctl=new AbortController();let timer,expire;
   const deadline=new Promise((_,reject)=>{expire=()=>{ctl.abort();reject(Error('Doğrudan bağlantı zaman aşımı'))}});
   // Upload progress may reach 100% before the storage responds. Never extend
@@ -64,7 +64,7 @@ async function putPart(session,i,encrypted,onProgress){
  if(session.tokens?.[i]&&!directDisabled)try{await putDirect(session,i,encrypted,onProgress);return}catch{directDisabled=true;try{sessionStorage.setItem('b90-direct-retry',String(Date.now()+5*60*1000))}catch{}onProgress(0)}
  for(let attempt=0;attempt<3;attempt++){try{await putViaServer(session,i,encrypted,onProgress);return}catch(e){if(e.status&&e.status<500&&e.status!==429||attempt===2)throw e;onProgress(0);setInfo('Bağlantı yeniden deneniyor… '+(attempt+1)+'/2');await sleep(700*(attempt+1))}}
 }
-function sameDraft(d){return d&&d.session.expires>Date.now()+60000&&d.raw.length===queue.length&&d.raw.every((f,i)=>queue[i]===f)&&d.option===$('folder').value+'|'+$('convert').checked}
+function sameDraft(d){return d&&d.security===securityVersion&&d.session.expires>Date.now()+60000&&d.raw.length===queue.length&&d.raw.every((f,i)=>queue[i]===f)&&d.option===$('folder').value+'|'+$('convert').checked}
 async function uploadShare(){
  if(busy||relayBusy||!queue.length)return;
  if(queue.length>100){notify('Bir paylaşımda en fazla 100 dosya seçebilirsin.');return}
@@ -75,10 +75,12 @@ async function uploadShare(){
    if(relayDraft){relayFetch('remove',{method:'POST',token:relayDraft.session.upload}).catch(()=>{});relayDraft=null}
    const files=[];for(const raw of queue){const f=await convertIfNeeded(raw);files.push({f,raw,folder:folderOf(f)})}
    const blob=new Blob(files.map(x=>x.f)),total=blob.size;if(total>shareLimit())throw Error('Dönüştürme sonrası paylaşım sınırı aşıldı');
-   const secret=random(32),session=await relayFetch('start',{method:'POST',body:{size:total,version:4}});
+   const password=$('linkPass').value;
+   if(password&&password.length<8)throw Error('Bağlantı parolası en az 8 karakter olmalı.');
+   const secret=random(32),session=await relayFetch('start',{method:'POST',body:{size:total,version:4,hours:Number($('duration').value),locked:!!password,once:$('once').checked}});
    if(session.chunk!==RELAY_CHUNK||!session.id||!session.upload||!session.read)throw Error('Paylaşım servisi geçersiz yanıt verdi');
-   const key=await relayKey(secret),manifest={v:1,size:total,files:files.map(({f,folder})=>({name:cleanName(f.name),type:String(f.type||'').slice(0,100),size:f.size,folder:cleanName(folder,60)}))};
-   d=relayDraft={files,blob,total,secret,session,key,manifest,done:new Set(),encrypted:new Map(),raw:[...queue],option:$('folder').value+'|'+$('convert').checked}
+   const key=await protectedKey(secret,password),manifest={v:1,size:total,files:files.map(({f,folder})=>({name:cleanName(f.name),type:String(f.type||'').slice(0,100),size:f.size,folder:cleanName(folder,60)}))};
+   await addThumbnails(files,manifest);d=relayDraft={security:securityVersion,files,blob,total,secret,session,key,manifest,done:new Set(),encrypted:new Map(),raw:[...queue],option:$('folder').value+'|'+$('convert').checked}
   }else d=relayDraft;
   const {files,blob,total,secret,session,key,manifest}=d;
   const chunk=session.chunk,count=Math.ceil(total/chunk),jobIds=Array.from({length:count},(_,i)=>i+1).filter(i=>!d.done.has(i));let cursor=0,failed=null;const current=new Map();
@@ -98,10 +100,12 @@ async function uploadShare(){
   if(failed)throw failed;if(paused)throw Error('Aktarım duraklatıldı');
   setInfo('Bağlantı hazırlanıyor…');
   await relayFetch('finish',{method:'POST',token:session.upload,body:{...(session.account?{secret}:{}),title:files.length===1?cleanName(files[0].f.name):files.length+' dosya',count:files.length}});
-  displayShare({...session,secret});
+  displayShare({...session,secret});$('linkPass').value='';$('once').checked=false;
   for(const {f,folder} of files)log('out',f.name,f.size,folder,'Paylaşım bağlantısı');
   relayDraft=null;queue=[];paused=false;progress(total,total,false,true);setInfo('Paylaşım bağlantısı hazır. Linki istediğin kişiye gönder.');window.refreshCloud?.();
- }catch(e){paused=true;setInfo('Yükleme durdu: '+relayError(e)+'. Aynı dosyalarla devam edebilirsin.');notify(relayError(e))}
+ }catch(e){
+ if(!navigator.onLine&&!paused&&d)resumeOnline(()=>{if(paused&&relayDraft===d&&sameDraft(d)&&transferMode==='link'&&!busy)uploadShare()});
+ paused=true;setInfo('Yükleme durdu: '+relayError(e)+'. Aynı dosyalarla devam edebilirsin.');notify(relayError(e))}
  finally{busy=relayBusy=false;renderQueue()}
 }
 function validateManifest(m,share){
@@ -110,15 +114,18 @@ function validateManifest(m,share){
  if(offset!==share.size)throw Error('Dosyalar eksik');return m
 }
 async function openShare(s){
- if(relayBusy){notify('Önce mevcut aktarımın bitmesini bekle.');return}
- relayBusy=true;relayArchive=null;relayFilesForZip=null;refresh();
+ if(relayBusy||busy){notify('Önce mevcut aktarımın bitmesini bekle.');return}
+ clearCompletion();relayBusy=true;relayArchive=null;relayFilesForZip=null;refresh();
  $('receiveResult').hidden=false;$('receiveTitle').textContent='Bağlantı açılıyor…';$('receiveSummary').textContent='';$('receiveList').replaceChildren();$('receiveDownload').disabled=true;$('receiveDownload').textContent='İndirmeyi başlat';$('receiveInfo').textContent='Bağlantı doğrulanıyor.';
  try{
-  const share=toShare(s),key=await relayKey(share.secret),encrypted=await relayFetch('part',{token:share.read,index:0,raw:true});
-  const m=validateManifest(JSON.parse(relayDecoder.decode(await unseal(key,share.id,0,encrypted))),share);
+  $('reselect').hidden=true;
+  const share=toShare(s),password=share.locked?await askPassword():'';
+  if(share.locked&&!password)throw Error('Parola gerekli.');
+  const key=await protectedKey(share.secret,password),encrypted=await relayFetch('part',{token:share.read,index:0,raw:true});
+  const m=validateManifest(JSON.parse(relayDecoder.decode(await unseal(key,share.id,0,encrypted).catch(e=>{throw share.locked?Error('Parola hatalı veya bağlantı bozuk.'):e}))),share);
   relayReceive={...share,key,manifest:m,urls:null};const incoming=relayReceive;incoming.linkPromise=relayFetch('links',{token:share.read}).then(async r=>{incoming.urls=r.urls||{};if(incoming.urls[0])try{await fetchPartBytes(incoming,0,()=>{},true)}catch{incoming.cdnFailed=true}}).catch(()=>{incoming.urls={}});page('transfer');$('receiveTitle').textContent='Dosyalar hazır';$('receiveSummary').textContent=m.files.length+' dosya · '+fmt(m.size);
-  for(const f of m.files){const row=element('div','list-row'),body=element('div');body.append(element('strong','',cleanName(f.name)),element('small','',fmt(f.size)));row.append(body);$('receiveList').append(row)}
-  $('receiveDownload').disabled=false;$('receiveInfo').textContent='Dosyalar bu cihazda çözülecek. İstersen sonra arşivinden indirebilirsin.';$('receiveResult').scrollIntoView({behavior:'smooth',block:'nearest'});
+  renderSelection(incoming);
+  $('receiveDownload').disabled=false;$('receiveInfo').textContent=share.once?'Tek oturum. İndirmeye başladıktan sonra sayfayı kapatma.':'İndirmek istediğin dosyaları seç.';$('receiveResult').scrollIntoView({behavior:'smooth',block:'nearest'});
  }catch(e){relayReceive=null;$('receiveTitle').textContent='Bağlantı açılamadı';$('receiveInfo').textContent=relayError(e);notify(relayError(e))}
  finally{relayBusy=false;refresh()}
 }
@@ -150,35 +157,53 @@ async function zipCRC(blob){let crc=0xffffffff;for(let o=0;o<blob.size;o+=RELAY_
 async function storedZip(files){const chunks=[],central=[],names=new Set();let pos=0,cd=0;for(let i=0;i<files.length;i++){const f=files[i];let name=f.name,j=2;while(names.has(name))name=j+++'-'+f.name;names.add(name);const n=encoder.encode(name),crc=await zipCRC(f.blob),local=new Uint8Array(30+n.length),l=new DataView(local.buffer),entry=new Uint8Array(46+n.length),e=new DataView(entry.buffer);l.setUint32(0,0x04034b50,true);l.setUint16(4,20,true);l.setUint16(6,0x800,true);l.setUint16(12,33,true);l.setUint32(14,crc,true);l.setUint32(18,f.blob.size,true);l.setUint32(22,f.blob.size,true);l.setUint16(26,n.length,true);local.set(n,30);e.setUint32(0,0x02014b50,true);e.setUint16(4,20,true);e.setUint16(6,20,true);e.setUint16(8,0x800,true);e.setUint16(14,33,true);e.setUint32(16,crc,true);e.setUint32(20,f.blob.size,true);e.setUint32(24,f.blob.size,true);e.setUint16(28,n.length,true);e.setUint32(42,pos,true);entry.set(n,46);chunks.push(local,f.blob);central.push(entry);pos+=local.length+f.blob.size;cd+=entry.length;setInfo('ZIP hazırlanıyor · '+(i+1)+' / '+files.length)}
  const end=new Uint8Array(22),v=new DataView(end.buffer);v.setUint32(0,0x06054b50,true);v.setUint16(8,files.length,true);v.setUint16(10,files.length,true);v.setUint32(12,cd,true);v.setUint32(16,pos,true);return new Blob([...chunks,...central,end],{type:'application/zip'})
 }
-let relayFilesForZip=null;
+let relayFilesForZip=null,pendingDownload=false;
 async function receiveAll(){
- if(!relayReceive||relayBusy)return;
+ if(!relayReceive)return;if(relayBusy){if(relayFilesForZip||relayArchive)pendingDownload=true;return}
  if(relayArchive){saveBlob(relayArchive.blob,relayArchive.name);return}
  if(relayFilesForZip){relayBusy=true;$('receiveDownload').disabled=true;$('receiveDownload').textContent='ZIP hazırlanıyor…';try{relayArchive={blob:await storedZip(relayFilesForZip),name:'B90-Files.zip'};$('receiveDownload').textContent='Tümünü ZIP indir';setInfo('ZIP hazır. İndirme başlatılıyor.');saveBlob(relayArchive.blob,relayArchive.name)}catch(e){notify(relayError(e));$('receiveDownload').textContent='ZIP hazırla'}finally{relayBusy=false;$('receiveDownload').disabled=false}return}
- const share=relayReceive;relayBusy=busy=true;paused=false;refresh();$('receiveDownload').disabled=true;let saved=false,writer=null,cacheKey=null;
+ const share=relayReceive,plan=planTransfer(share);if(!plan.files.length)return;
+ const total=plan.ids.reduce((n,i)=>n+Math.min(share.chunk,share.size-(i-1)*share.chunk),0);
+ $('receiveList').inert=true;$('reselect').hidden=true;relayBusy=busy=true;paused=false;refresh();$('receiveDownload').disabled=true;let saved=false,writer=null,cacheKey=null;
  try{
   // On supported desktop browsers, large single files stream directly to disk.
-  if(share.size>=100*RELAY_MIB&&share.manifest.files.length===1&&window.showSaveFilePicker){try{const handle=await window.showSaveFilePicker({suggestedName:cleanName(share.manifest.files[0].name)});writer=await handle.createWritable()}catch(e){if(e.name==='AbortError')throw Error('İndirme iptal edildi')}}
-  if(!writer&&share.size>=100*RELAY_MIB&&storageOK)cacheKey='relay-tmp:'+Date.now()+':'+random(8);
+  if(total>=100*RELAY_MIB&&plan.files.length===1&&window.showSaveFilePicker){try{const handle=await window.showSaveFilePicker({suggestedName:cleanName(plan.files[0].name)});writer=await handle.createWritable()}catch(e){if(e.name==='AbortError')throw Error('İndirme iptal edildi')}}
+  if(!writer&&total>=100*RELAY_MIB&&storageOK){await checkSpace(total-(share.cachedBytes||0));cacheKey=share.cacheKey??='relay-tmp:'+Date.now()+':'+random(8)}
+  await claim(share);
   if(share.linkPromise)await Promise.race([share.linkPromise,sleep(1500)]);else if(!share.urls){try{share.urls=(await relayFetch('links',{token:share.read})).urls||{}}catch{share.urls={}}}
-  const parts=[],current=new Map();let done=0;progress(0,share.size,true);
-  let lastPaint=0;const update=()=>{const now=performance.now();if(now-lastPaint<100)return;lastPaint=now;const n=Math.min(share.size,done+[...current.values()].reduce((s,x)=>s+x,0));progress(n,share.size);$('receiveInfo').textContent='İndiriliyor · '+fmt(n)+' / '+fmt(share.size);setInfo('Şifreli dosyalar alınıyor…')};
-  let next=1,failed=null;const count=Math.ceil(share.size/share.chunk);
+  const parts=share.parts??=[],current=new Map(),completed=share.completed??=new Set();
+  const jobs=plan.ids.filter(i=>writer||!completed.has(i));
+  let done=total-jobs.reduce((n,i)=>n+Math.min(share.chunk,share.size-(i-1)*share.chunk),0);progress(done,total,true);
+  let lastPaint=0;const update=()=>{const now=performance.now();if(now-lastPaint<100)return;lastPaint=now;const n=Math.min(total,done+[...current.values()].reduce((s,x)=>s+x,0));progress(n,total);$('receiveInfo').textContent='İndiriliyor · '+fmt(n)+' / '+fmt(total);setInfo('Şifreli dosyalar alınıyor…')};
+  let next=0,failed=null;const count=jobs.length;
   // Probe the first data part to determine whether the direct CDN is accessible.
-  async function getPart(){while(!failed&&!paused&&next<=count){const i=next++,expected=Math.min(share.chunk,share.size-(i-1)*share.chunk);try{let part;for(let j=0;j<3;j++){try{const enc=await fetchPartBytes(share,i,n=>{current.set(i,Math.min(expected,n));update()});part=await unseal(share.key,share.id,i,enc);break}catch(e){if(j===2||e.status&&e.status<500&&e.status!==429)throw e;current.delete(i);await sleep(400*(j+1))}}if(part.byteLength!==expected)throw Error('Dosya parçası eksik');if(writer)await writer.write({type:'write',position:(i-1)*share.chunk,data:part});else if(cacheKey)await tempPart(cacheKey,i,part);else parts[i-1]=new Blob([part]);current.delete(i);done+=part.byteLength;update()}catch(e){current.delete(i);failed=e}}}
-  await Promise.all(Array.from({length:Math.min(parallelism(),count)},getPart));if(failed)throw failed;if(paused)throw Error('İndirme duraklatıldı');if(done!==share.size)throw Error('Dosyalar eksik');
-  if(writer){await writer.close();writer=null;$('receiveTitle').textContent='Dosya kaydedildi';$('receiveInfo').textContent='Dosya seçtiğin klasöre indirildi.';$('receiveDownload').textContent='Tekrar indir';saved=true;$('receiveDownload').disabled=false;setInfo('Aktarım tamamlandı.');progress(share.size,share.size,false,true);showCompletion(share.manifest.files[0].name,'Dosya seçtiğin klasöre kaydedildi',()=>receiveAll(),'Tekrar indir');return}
-  const values=cacheKey?(await tempRead(cacheKey)).map(p=>p.data):parts;const all=new Blob(values);if(all.size!==share.size)throw Error('Dosyalar eksik');
-  const files=[];let offset=0;for(const f of share.manifest.files){const blob=all.slice(offset,offset+f.size,f.type||'application/octet-stream');offset+=f.size;files.push({name:cleanName(f.name),blob})}
+  async function getPart(){while(!failed&&!paused&&next<count){const i=jobs[next++],expected=Math.min(share.chunk,share.size-(i-1)*share.chunk);try{let part;for(let j=0;j<3;j++){try{const enc=await fetchPartBytes(share,i,n=>{current.set(i,Math.min(expected,n));update()});part=await unseal(share.key,share.id,i,enc);break}catch(e){if(j===2||e.status&&e.status<500&&e.status!==429)throw e;current.delete(i);await sleep(400*(j+1))}}if(part.byteLength!==expected)throw Error('Dosya parçası eksik');if(writer){
+    const f=plan.files[0],start=(i-1)*share.chunk;
+    await writer.write({type:'write',position:Math.max(0,start-f.offset),data:part.slice(Math.max(0,f.offset-start),Math.min(expected,f.offset+f.size-start))})
+   }else{
+    if(cacheKey)await tempPart(cacheKey,i,part);else parts[i-1]=new Blob([part]);
+    completed.add(i);share.cachedBytes=(share.cachedBytes||0)+part.byteLength
+   }current.delete(i);done+=part.byteLength;update()}catch(e){current.delete(i);failed=e}}}
+  await Promise.all(Array.from({length:Math.min(parallelism(),count)},getPart));if(failed)throw failed;if(paused)throw Error('İndirme duraklatıldı');if(done!==total)throw Error('Dosyalar eksik');
+  if(writer){await writer.close();reportDownload(share);writer=null;$('receiveTitle').textContent='Dosya kaydedildi';$('receiveInfo').textContent='Dosya seçtiğin klasöre indirildi.';$('receiveDownload').textContent='Tekrar indir';saved=true;$('receiveDownload').disabled=false;setInfo('Aktarım tamamlandı.');progress(total,total,false,true);showCompletion(plan.files[0].name,'Dosya seçtiğin klasöre kaydedildi',()=>receiveAll(),'Tekrar indir');return}
+  if(share.cacheKey)for(const p of await tempRead(share.cacheKey))parts[p.offset-1]=p.data;
+  const files=plan.files.map(f=>unpack(f,parts,share.chunk));
+  if(files.some((f,i)=>f.blob.size!==plan.files[i].size))throw Error('Dosyalar eksik');
+  reportDownload(share);$('reselect').hidden=share.once||share.manifest.files.length<2;
   if(files.length===1)relayArchive=files[0];else relayFilesForZip=files;
   $('receiveList').replaceChildren();for(const f of files){const row=element('div','list-row'),body=element('div');body.append(element('strong','',f.name),element('small','',fmt(f.blob.size)));row.append(body,btn('İndir','secondary compact',()=>saveBlob(f.blob,f.name)));$('receiveList').append(row)}
   $('receiveTitle').textContent='Dosyalar alındı';$('receiveInfo').textContent='Dosyalar hazır. İndirme başlamazsa düğmeye tekrar dokun.';
   $('receiveDownload').textContent=relayArchive?(files.length>1?'Tümünü ZIP indir':'Dosyayı indir'):'Tümünü ZIP hazırla';$('receiveDownload').disabled=false;
-  setInfo('Aktarım tamamlandı. Dosyaları indir.');showCompletion(files.length===1?files[0].name:files.length+' dosya',fmt(share.size)+' · İndirmeye hazır',()=>relayArchive?saveBlob(relayArchive.blob,relayArchive.name):receiveAll(),files.length===1?'Dosyayı indir':relayArchive?'ZIP indir':'ZIP hazırla');progress(share.size,share.size,false,true);saved=true;if(relayArchive)try{saveBlob(relayArchive.blob,relayArchive.name)}catch{}
+  setInfo('Aktarım tamamlandı. Dosyaları indir.');showCompletion(files.length===1?files[0].name:files.length+' dosya',fmt(plan.size)+' · İndirmeye hazır',()=>relayArchive?saveBlob(relayArchive.blob,relayArchive.name):receiveAll(),files.length===1?'Dosyayı indir':relayArchive?'ZIP indir':'ZIP hazırla');progress(total,total,false,true);saved=true;if(relayArchive)try{saveBlob(relayArchive.blob,relayArchive.name)}catch{}
   // Archive only small transfers automatically; large files can be saved immediately.
-  if(share.size<=100*RELAY_MIB&&storageOK){let archiveError=false;for(let i=0;i<files.length;i++)try{await saveToArchive(share.manifest.files[i],files[i].blob,share,i)}catch{archiveError=true}if(!archiveError)$('receiveInfo').textContent='Dosyalar hazır ve yerel arşive kaydedildi.';await refreshLibrary()}else if(share.size>100*RELAY_MIB)$('receiveInfo').textContent='Büyük dosyalar hazır; indirme başlamadıysa düğmeye tekrar dokun. Yerel arşive kopyalanmadı.';
- }catch(e){if(writer)try{await writer.abort()}catch{}$('receiveInfo').textContent=relayError(e);setInfo('İndirme tamamlanamadı: '+relayError(e));notify(relayError(e))}
- finally{if(cacheKey)try{await tempClear(cacheKey)}catch{}relayBusy=busy=false;if(!saved)$('receiveDownload').textContent='Tekrar dene';$('receiveDownload').disabled=false;refresh()}
+  if(total<=100*RELAY_MIB&&storageOK){let archiveError=false;for(let i=0;i<files.length;i++)try{await saveToArchive(plan.files[i],files[i].blob,share,plan.files[i].index)}catch{archiveError=true}if(!archiveError)$('receiveInfo').textContent='Dosyalar hazır ve yerel arşive kaydedildi.';await refreshLibrary()}else if(total>100*RELAY_MIB)$('receiveInfo').textContent='Büyük dosyalar hazır; indirme başlamadıysa düğmeye tekrar dokun. Yerel arşive kopyalanmadı.';
+ }catch(e){
+ if(!navigator.onLine&&!paused&&!writer)resumeOnline(()=>{if(relayReceive===share&&!busy&&!relayBusy&&!relayArchive&&!relayFilesForZip&&share.items.every((item,i)=>item.checked===plan.files.some(f=>f.index===i)))receiveAll()});
+ if(writer)try{await writer.abort()}catch{}$('receiveInfo').textContent=relayError(e);setInfo('İndirme tamamlanamadı: '+relayError(e));notify(relayError(e))}
+ finally{$('receiveList').inert=false;if(saved){
+   if(share.cacheKey)tempClear(share.cacheKey).catch(()=>{});
+   share.cacheKey=null;share.cachedBytes=0;share.parts=[];share.completed=new Set()
+  }relayBusy=busy=false;if(pendingDownload){pendingDownload=false;queueMicrotask(receiveAll)}if(!saved)$('receiveDownload').textContent='Tekrar dene';$('receiveDownload').disabled=false;refresh()}
 }
 async function clearOldRelayCache(){try{const d=await db(),tx=d.transaction('blocks','readwrite'),end=complete(tx),st=tx.objectStore('blocks'),range=IDBKeyRange.bound(['relay-tmp:',0],['relay-tmp;'],false,true),r=st.openCursor(range);r.onsuccess=()=>{const c=r.result;if(!c)return;const ts=Number(String(c.value.key).split(':')[1]);if(ts<Date.now()-86400000)c.delete();c.continue()};await end}catch{}}
 clearOldRelayCache();

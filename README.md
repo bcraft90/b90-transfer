@@ -1,4 +1,4 @@
-# B90 Transfer 3.3.0
+# B90 Transfer 4.0.0
 Açık/koyu cam efektli B90 arayüzü, dört otomatik dönüşümlü widget ve SVG ikonlar. Üst widget gerçek aktarım sırasında ilerleme ve hızı gösterir; örnek görünüm etiketlidir. Hareket azaltma ayarına uyulur. Fotoğraf, video ve belgeleri paylaşım bağlantısı ya da QR ile gönderin.
 
 ## Paylaşım ve hesap
@@ -23,3 +23,11 @@ Açık/koyu cam efektli B90 arayüzü, dört otomatik dönüşümlü widget ve S
 
 ## 3.3
 Gelenler seçim kutuları, filtreye göre tümünü seçme, tekli veya seçilenleri ZIP indirme. Dört ana ekran başlığı, açıklaması ve işlemi kartlarla beraber değişir. Küçük dosyalar için IndexedDB ArrayBuffer yazma ve eski Blob kayıtlarını okuma desteği. Kalıcı kayıt başarısızsa açık sekme başına toplam 64 MiB geçici alım yapılır. Geçici dosyaları sekmeyi kapatmadan indir.
+
+## 4.0
+
+- Misafirler 1 veya 24 saat, üyeler ayrıca 3 veya 7 gün seçebilir. İsteğe bağlı parola tarayıcıda PBKDF2-SHA256 ile anahtara dönüştürülür. Parola sunucuya gitmez. Kaybolursa geri alınamaz. Güçlü, benzersiz bir parola kullanın. Linkin süresi dolduğunda API erişimi kapanır. Blob silinmesi günlük TTL zamanlamasına bağlıdır.
+- Tek oturum ilk indirme isteğiyle başlar, en fazla bir saat sürer. Sayfayı yeniden yüklemeyin. Daha önce alınan kopyalar geri çağrılamaz. Ön izlemeler indirmeden önce görünür. İndirme sayacı tarayıcının bildirdiği tamamlanan aktarımları yaklaşık olarak sayar, benzersiz kişi veya diske kayıt garantisi vermez. En fazla 100 kayıt gösterilir. Bildirimler açık Paylaşımlarım ekranında dakikada bir kontrol edilir.
+- Linkten seçim, sadece seçilen dosyalara değen parçaları alır. Ortak parçalar komşu dosyaların baytlarını içerebilir. Parça önbelleği açık sekmede devam sağlar. Otomatik tekrar çevrimiçi olunca, doğrudan aktarımda aynı güvenilir cihazla yeniden bağlanınca yapılır. Manuel duraklatma ve dosya seçici yeniden kullanıcı işlemi gerektirebilir.
+- Cihazlar arası üst sınır 8 GiB, yerel ZIP 2 GiB. Gerçek kapasite tarayıcı, bellek, disk ve karşı cihaz sürümüne bağlıdır. Uyumlu masaüstü tarayıcılar büyük dosyaları diske parça parça yazabilir. Bağlantı kotası 500/750 MiB olarak korunur.
+- Dosya talebi 5 dakikalık canlı cihaz davetidir. İki cihazın da açık kalması gerekir. Metin .txt olarak gönderilir. Gelenler ve favoriler tarayıcıya özeldir. Profilde süreli bağlantılar görünür. TR/EN arayüzünde bazı hata mesajları Türkçe kalabilir.

@@ -119,3 +119,54 @@ footer .b90-logo{width:84px;margin-left:-9px}
 :root[data-theme=light] .brand{gap:9px}
 @media(max-width:760px){.brand .b90-logo{width:93px;margin-left:-10px}.head-inner{gap:8px}.head-actions{min-width:0}.account-button{min-width:0}.brand-word{font-size:10px}}
 @media(max-width:410px){.brand-word{display:none}.brand .b90-logo{width:101px}}
+/* B90 4.0 */
+@keyframes b90-enter{from{opacity:.3;transform:translateY(5px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:no-preference){.intro,.page:not([hidden]),header .b90-logo{animation:b90-enter .38s ease-out}}
+.panel,.tabs,.profile4,.pick-row{backdrop-filter:blur(24px) saturate(138%);-webkit-backdrop-filter:blur(24px) saturate(138%)}
+.tools4,#sendOptions{padding:14px 15px;margin:12px 0;border:1px solid var(--line);border-radius:16px;background:linear-gradient(120deg,#ffffff08,transparent)}
+.tools4 summary,#sendOptions summary{font-weight:650;font-size:14px;cursor:pointer;color:var(--ink)}
+.tools4 textarea{display:block;width:100%;border-radius:13px;border:1px solid var(--line);background:var(--sub);color:inherit;padding:12px;resize:vertical;margin:12px 0;font:inherit}
+#security{min-width:0;padding:0;border:none;margin:12px 0}
+#security label{margin-top:14px}
+#requestFiles,#searchFiles{width:100%;margin:10px 0}
+#chart{display:block;height:34px;width:100%;color:var(--brand);margin:6px 0}
+#receiveList .pick-row{display:flex;align-items:center;gap:12px;cursor:pointer;min-height:52px;border:1px solid var(--line);border-radius:14px;background:#ffffff06;padding:10px 12px;margin:7px 0;color:var(--ink);font-size:14px}
+.pick-row input,.pick-row img,.pick-row svg{flex-shrink:0}
+.pick-row span{overflow-wrap:anywhere;min-width:0}
+.pick-row small{margin-left:auto;white-space:nowrap;color:var(--muted)}
+.pick-row img{width:76px;height:62px;border-radius:10px}
+.pick-row input{width:20px;height:20px;margin:0;accent-color:#badf37}
+#receiveList .pick-row:has(input:checked){border-color:color-mix(in srgb,var(--brand) 45%,var(--line));background:linear-gradient(115deg,#caff3410,#caff3403)}
+#receiveList{max-height:53vh;overflow:auto}
+#unlock form,.viewerNav{display:flex;gap:10px}
+#unlock form{flex-direction:column}#unlock{width:min(400px,94vw)}
+.viewerNav{margin-top:10px}.viewerNav button{flex:1;padding:10px 5px}
+#viewer{width:min(1100px,98vw);max-width:98vw}
+#viewerMedia pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:80vw}
+#viewerMedia img,#viewerMedia video{max-height:72dvh;object-fit:contain}
+.file-thumb{cursor:zoom-in}.file-thumb[data-kind=video]{color:#b29aff}.file-thumb[data-kind=archive]{color:#ffbc65}.file-thumb[data-kind=file]{color:#69caff}
+.star4{font-size:22px;color:var(--brand)}
+.star4+div{flex:1}
+.profile4{display:flex;align-items:center;gap:15px;padding:18px;border:1px solid var(--line);border-radius:19px;background:linear-gradient(125deg,#a0abff1a,transparent 65%,#ceff3210);margin:14px 0}
+.profile4>div{flex:1}.profile4 small,.profile4 meter{display:block;margin-top:6px;width:100%;color:var(--muted)}
+#avatar4{background:var(--accent);color:#171b10;display:grid;place-items:center;border-radius:50%;width:52px;height:52px;font-weight:850}
+#lang{font-size:12px;font-weight:750}
+@media(max-width:700px){
+ body{padding-bottom:calc(90px + env(safe-area-inset-bottom))}
+ .tabs{position:fixed;bottom:calc(8px + env(safe-area-inset-bottom));z-index:20;left:8px;right:8px;width:auto;margin:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-radius:22px;background:color-mix(in srgb,var(--panel) 90%,transparent);box-shadow:0 5px 40px #0004;padding:5px;gap:0}
+ .tabs .tab{min-width:0;padding:7px 1px;flex-direction:column;gap:5px;position:relative;font-size:clamp(9px,2.45vw,12px);letter-spacing:-.035em;border-radius:16px}
+ .tabs .tab .ui-icon{width:20px;height:20px}
+ #countBadge{position:absolute;right:6%;top:4px}
+ #toast{bottom:calc(92px + env(safe-area-inset-bottom))}
+ .head-actions{gap:5px}
+ #lang,#theme{width:36px;min-width:36px}
+ .account-button{max-width:30vw;overflow:hidden}
+ #accountButtonLabel{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+ .viewerNav button{font-size:12px}
+}
+@media(max-width:380px){.tabs .tab{font-size:8px}.pick-row img{width:44px;height:42px}}
+@media(max-width:700px){
+ .intro{margin-bottom:14px}
+ .tabs{bottom:max(10px,env(safe-area-inset-bottom));top:auto}
+ .page{scroll-margin-top:76px}
+}

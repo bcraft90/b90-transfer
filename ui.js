@@ -18,10 +18,10 @@ window.iconLabel=function(el,name,text){el.replaceChildren(window.uiIcon(name),d
   hero.querySelector('p').textContent=desc;
   window.iconLabel(action,icon,label);
   const end=window.uiIcon('chevron');end.classList.add('end-icon');action.append(end);
-  document.getElementById('heroLimit').textContent=[(window.b90Account?'750':'500')+' MB / paylaşım',window.b90Account?'7 gün geçerli':'24 saat geçerli','ZIP · 500 MB’a kadar','4 GB’a kadar'][current];
+  document.getElementById('heroLimit').textContent=[(window.b90Account?'750':'500')+' MB / paylaşım',window.b90Account?'7 gün geçerli':'24 saat geçerli','ZIP · 2 GB’a kadar','8 GB’a kadar'][current];
  };
  action.onclick=()=>{
-  if(current===2){page('library');document.querySelector('.tabs').scrollIntoView({block:'start'});return}
+  if(current===2){page('library');document.querySelector('.page:not([hidden])').scrollIntoView({block:'start'});return}
   if(busy||relayBusy){document.getElementById('transferPanel').scrollIntoView({block:'center'});return}
   if(current===3){chooseMode('direct');if(!approved)makeInvite();document.querySelector('.direct-section').scrollIntoView({block:'center'});return}
   if(current===1&&relayShare){document.getElementById('shareResult').scrollIntoView({block:'center'});return}

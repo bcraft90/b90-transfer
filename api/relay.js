@@ -1,6 +1,6 @@
 import { put, get, del, list } from '@vercel/blob';
 import { generateClientTokenFromReadWriteToken } from '@vercel/blob/client';
-import { currentUser, saveShare, listShares } from '../lib/accounts.js';
+import { receipt, currentUser, saveShare, listShares } from '../lib/accounts.js';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Readable } from 'node:stream';
 
@@ -18,7 +18,8 @@ function validate(t,mode){
  if(o.mode!==mode||!(/^[a-f0-9]{32}$/.test(o.id))||!Number.isSafeInteger(o.size)||o.size<0||o.size>(o.v===4?MEMBER_MAX:LEGACY_MAX)||!Number.isSafeInteger(o.exp)||Date.now()>o.exp)throw Error('Bağlantı geçersiz veya süresi dolmuş');
  return o;
 }
-const pathname=(session,index)=>prefix+session.id+'/'+index+'.enc';
+const dir=s=>prefix+(s.once?sign('once:'+s.id):s.id)+'/';
+const pathname=(session,index)=>dir(session)+index+'.enc';
 const getIndex=(url,s)=>{const t=url.searchParams.get('i');if(!/^(0|[1-9][0-9]{0,2})$/.test(t||''))throw Error('Geçersiz parça');const i=Number(t);if(i>Math.ceil(s.size/chunkOf(s)))throw Error('Geçersiz parça');return i};
 const expected=(s,i)=>i===0?MAX_MANIFEST+28:Math.min(chunkOf(s),s.size-(i-1)*chunkOf(s))+28;
 function fail(res,status,msg){res.statusCode=status;res.setHeader('Content-Type','application/json; charset=utf-8');res.end(JSON.stringify({error:msg}))}
@@ -36,7 +37,7 @@ async function buffer(req,limit){
 async function clientTokens(s,indices){
  if(![3,4].includes(s.v)||!process.env.BLOB_READ_WRITE_TOKEN)return null;
  const result=Array(Math.ceil(s.size/chunkOf(s))+1).fill(null),validUntil=Date.now()+15*60*1000;
- try{await Promise.all(indices.map(async i=>{result[i]={path:pathname(s,i),token:await generateClientTokenFromReadWriteToken({pathname:pathname(s,i),maximumSizeInBytes:expected(s,i),allowedContentTypes:['application/octet-stream'],validUntil,addRandomSuffix:false,allowOverwrite:false,ttlDays:s.days===7?7:1,cacheControlMaxAge:60})}}));return result}catch(e){console.warn('Direct upload token unavailable',e?.name);return null}
+ try{await Promise.all(indices.map(async i=>{result[i]={path:pathname(s,i),token:await generateClientTokenFromReadWriteToken({pathname:pathname(s,i),maximumSizeInBytes:expected(s,i),allowedContentTypes:['application/octet-stream'],validUntil,addRandomSuffix:false,allowOverwrite:false,ttlDays:s.days||1,cacheControlMaxAge:60})}}));return result}catch(e){console.warn('Direct upload token unavailable',e?.name);return null}
 }
 const starts=new Map();
 export function makeRelay(storage={putEncrypted,getEncrypted,del,list}){
@@ -52,10 +53,12 @@ export function makeRelay(storage={putEncrypted,getEncrypted,del,list}){
     if(starts.size>1000)for(const [k,v] of starts)if(now-v.at>60000)starts.delete(k);
     const rate=starts.get(ip);if(rate&&now-rate.at<60000&&rate.count>=6)return fail(res,429,'Çok fazla paylaşım. Bir dakika bekleyin.');
     starts.set(ip,{at:rate&&now-rate.at<60000?rate.at:now,count:rate&&now-rate.at<60000?rate.count+1:1});
-    const {size,version}=JSON.parse((await buffer(req,1024)).toString());const user=version===3||version===4?await currentUser(req):null;
+    const {size,version,hours,locked,once}=JSON.parse((await buffer(req,1024)).toString());const user=version===3||version===4?await currentUser(req):null;
     const max=version===4?(user?MEMBER_MAX:GUEST_MAX):LEGACY_MAX;if(!Number.isSafeInteger(size)||size<0||size>max)return fail(res,400,'Paylaşım sınırı '+(max/MiB)+' MB.');
     if(user){const shares=await listShares(user);if(shares.length>=30||shares.reduce((s,x)=>s+x.size,0)+size>ACCOUNT_MAX)return fail(res,400,'Hesap kotası 1 GB veya 30 paylaşım. Önce eski dosyaları sil.');}
-    const days=user?7:1,base={id:randomBytes(16).toString('hex'),size,exp:Date.now()+((version===3||version===4)?days*24*TTL:TTL),...((version===3||version===4)?{v:version,days}:{})};
+    const duration=version===4?(hours??(user?168:24)):version===3?(user?168:24):1;
+    if(!(user?[1,24,72,168]:[1,24]).includes(duration))return fail(res,400,'Geçersiz süre');
+    const days=Math.ceil(duration/24),base={...(version===4?{locked:locked===true,once:once===true,track:!!user}:{}),id:randomBytes(16).toString('hex'),size,exp:Date.now()+duration*TTL,...((version===3||version===4)?{v:version,days}:{})};
     const upload=issue({...base,mode:'w',...(user?{owner:user.uid}:{})}),read=issue({...base,mode:'r'});
     const tokens=await clientTokens(base,Array.from({length:Math.ceil(size/chunkOf(base))+1},(_,i)=>i));
     return json(res,{id:base.id,upload,read,expires:base.exp,chunk:chunkOf(base),days,account:!!user,tokens,tokensExpire:Date.now()+15*60*1000});
@@ -67,9 +70,27 @@ export function makeRelay(storage={putEncrypted,getEncrypted,del,list}){
     const {indices}=JSON.parse((await buffer(req,4096)).toString());if(!Array.isArray(indices)||indices.length>200||indices.some(i=>!Number.isInteger(i)||i<0||i>Math.ceil(s.size/chunkOf(s))))return fail(res,400,'Geçersiz parça');
     const tokens=await clientTokens(s,[...new Set(indices)]);return json(res,{tokens,tokensExpire:Date.now()+15*60*1000});
    }
+   if(action==='claim'&&req.method==='POST'){
+    const s=validate(token,'r');
+    if(!s.once||s.claimed)return fail(res,400,'Geçersiz oturum');
+    const {nonce}=JSON.parse((await buffer(req,256)).toString());
+    if(!/^[a-f0-9]{64}$/.test(nonce))return fail(res,400,'Geçersiz oturum');
+    const path=dir(s)+'claim',proof=Buffer.from(sign(s.id+nonce));
+    try{await storage.putEncrypted(path,proof,s.days||1)}catch(e){
+     const previous=await storage.getEncrypted(path);
+     if(!previous?.stream)throw e;
+     if(!Buffer.from(await new Response(previous.stream).arrayBuffer()).equals(proof))return fail(res,409,'Bu bağlantı daha önce kullanıldı.');
+    }
+    return json(res,{read:issue({...s,claimed:true,exp:Math.min(s.exp,Date.now()+TTL)})})
+   }
+   if(action==='receipt'&&req.method==='POST'){
+    const s=validate(token,'r');
+    if(!s.track||(s.once&&!s.claimed))return fail(res,403,'Geçersiz oturum');
+    await receipt(s.id);return json(res,{ok:true})
+   }
    if(action==='links'&&req.method==='GET'){
-    const s=validate(token,'r');if(!storage.list)return json(res,{urls:{}});
-    const parts=await storage.list({prefix:prefix+s.id+'/',limit:300});const urls={};
+    const s=validate(token,'r');if(s.once)return json(res,{urls:{}});if(!storage.list)return json(res,{urls:{}});
+    const parts=await storage.list({prefix:dir(s),limit:300});const urls={};
     for(const b of parts.blobs){const m=/\/(\d{1,3})\.enc$/.exec(b.pathname);if(!m||b.pathname!==pathname(s,Number(m[1]))||Number(m[1])>Math.ceil(s.size/chunkOf(s)))continue;
      try{const x=new URL(b.url);if(x.protocol==='https:'&&/\.public\.blob\.vercel-storage\.com$/.test(x.hostname))urls[m[1]]=x.href}catch{}
     }
@@ -80,11 +101,11 @@ export function makeRelay(storage={putEncrypted,getEncrypted,del,list}){
     const b=await buffer(req,limit);
     if(i===0?(b.length<30||b.length>limit):b.length!==limit)return fail(res,400,'Geçersiz parça boyutu');
     const path=pathname(s,i);
-    try{await storage.putEncrypted(path,b,s.days===7?7:1)}catch(e){if(/already exists|already been uploaded|could not overwrite|overwrite|exist/i.test(e.message||'')){const old=await storage.getEncrypted(path);if(old?.statusCode===200&&old.stream){const content=Buffer.from(await new Response(old.stream).arrayBuffer());if(content.equals(b))return json(res,{ok:true,index:i})}return fail(res,409,'Parça daha önce yüklendi. Yeni bağlantı oluşturun.')}throw e}
+    try{await storage.putEncrypted(path,b,s.days||1)}catch(e){if(/already exists|already been uploaded|could not overwrite|overwrite|exist/i.test(e.message||'')){const old=await storage.getEncrypted(path);if(old?.statusCode===200&&old.stream){const content=Buffer.from(await new Response(old.stream).arrayBuffer());if(content.equals(b))return json(res,{ok:true,index:i})}return fail(res,409,'Parça daha önce yüklendi. Yeni bağlantı oluşturun.')}throw e}
     return json(res,{ok:true,index:i});
    }
    if(action==='part'&&req.method==='GET'){
-    const s=validate(token,'r'),i=getIndex(u,s),value=await storage.getEncrypted(pathname(s,i));
+    const s=validate(token,'r'),i=getIndex(u,s);if(s.once&&!s.claimed&&i!==0)return fail(res,403,'İndirme oturumu gerekli');const value=await storage.getEncrypted(pathname(s,i));
     if(!value||value.statusCode!==200||!value.stream)return fail(res,404,'Dosya hazır değil veya silinmiş.');
     res.statusCode=200;res.setHeader('Content-Type','application/octet-stream');Readable.fromWeb(value.stream).pipe(res);return;
    }
@@ -93,8 +114,8 @@ export function makeRelay(storage={putEncrypted,getEncrypted,del,list}){
     const {secret,title,count}=JSON.parse((await buffer(req,4096)).toString());
     if((s.owner&&!/^[a-f0-9]{64}$/.test(secret||''))||typeof title!=='string'||!Number.isSafeInteger(count)||count<1||count>100)return fail(res,400,'Geçersiz paylaşım bilgisi');
     const paths=Array.from({length:Math.ceil(s.size/chunkOf(s))+1},(_,i)=>pathname(s,i));
-    if(storage.list){const result=await storage.list({prefix:prefix+s.id+'/',limit:300});const parts=new Map(result.blobs.map(b=>[b.pathname,b.size]));for(let i=0;i<paths.length;i++){const n=parts.get(paths[i]);if(i===0?!(n>=30&&n<=expected(s,i)):n!==expected(s,i))return fail(res,409,'Yüklenen parçalar eksik. Tekrar dene.');}}
-    if(s.owner){const user=await currentUser(req);if(!user||user.uid!==s.owner)return fail(res,401,'Hesabına tekrar giriş yap.');const {id,size,exp,v,days}=s;const read=issue({id,size,exp,v,days,mode:'r'});await saveShare(user,{id,read,secret,size,title:title.slice(0,160),count,expires:exp,created:Date.now(),paths});}
+    if(storage.list){const result=await storage.list({prefix:dir(s),limit:300});const parts=new Map(result.blobs.map(b=>[b.pathname,b.size]));for(let i=0;i<paths.length;i++){const n=parts.get(paths[i]);if(i===0?!(n>=30&&n<=expected(s,i)):n!==expected(s,i))return fail(res,409,'Yüklenen parçalar eksik. Tekrar dene.');}}
+    if(s.owner){const user=await currentUser(req);if(!user||user.uid!==s.owner)return fail(res,401,'Hesabına tekrar giriş yap.');const {owner,mode,...meta}=s,{id,size,exp}=meta;const read=issue({...meta,mode:'r'});await saveShare(user,{id,once:s.once,locked:s.locked,read,secret,size,title:title.slice(0,160),count,expires:exp,created:Date.now(),paths});}
     return json(res,{ok:true});
    }
    if(action==='remove'&&req.method==='POST'){

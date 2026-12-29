@@ -1,4 +1,4 @@
-import {configured,currentUser,register,login,logout,listShares,deleteShare,deleteAccount} from '../lib/accounts.js';
+import {downloads,configured,currentUser,register,login,logout,listShares,deleteShare,deleteAccount} from '../lib/accounts.js';
 const send=(res,status,obj)=>{res.statusCode=status;res.setHeader('Content-Type','application/json; charset=utf-8');res.end(JSON.stringify(obj))};
 async function body(req){if(req.body!==undefined)return typeof req.body==='string'?JSON.parse(req.body):Buffer.isBuffer(req.body)?JSON.parse(req.body.toString()):req.body;let b='';for await(const c of req){b+=c;if(b.length>8192)throw Error('İstek çok büyük')}return JSON.parse(b||'{}')}
 export default async function handler(req,res){
@@ -11,7 +11,7 @@ export default async function handler(req,res){
   if(action==='login'&&req.method==='POST')return send(res,200,{user:await login(req,res,await body(req))});
   if(action==='logout'&&req.method==='POST'){await logout(req,res);return send(res,200,{ok:true})}
   const user=await currentUser(req);if(!user)return send(res,401,{error:'Önce giriş yap'});
-  if(action==='shares'&&req.method==='GET'){const shares=await listShares(user);return send(res,200,{shares:shares.map(({id,read,secret,expires,size,title,count,created})=>({id,read,secret,expires,size,title,count,created}))})}
+  if(action==='shares'&&req.method==='GET'){const shares=await listShares(user);return send(res,200,{shares:await Promise.all(shares.map(async ({id,read,secret,expires,size,title,count,created,once,locked})=>({id,read,secret,expires,size,title,count,created,once,locked,downloads:await downloads(id).catch(()=>null)})))})}
   if(action==='delete-account'&&req.method==='POST'){await deleteAccount(req,res,user,(await body(req)).password);return send(res,200,{ok:true})}
   if(action==='delete'&&req.method==='POST'){await deleteShare(user,(await body(req)).id);return send(res,200,{ok:true})}
   send(res,405,{error:'Geçersiz işlem'})
