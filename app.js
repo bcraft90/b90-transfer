@@ -15,7 +15,7 @@ let id=lsget('id',''), name=lsget('name',defaultName), trusted=lsget('trusted',{
 if(!/^b90-[a-f0-9]{24}$/.test(id)){id='b90-'+random(12);lsset('id',id)}
 try{const alt=sessionStorage.getItem('b90-tab-id');if(/^b90-[a-f0-9]{24}$/.test(alt||''))id=alt}catch{}
 let peerRecovery=0,connectDeadline,linkInitiator=false;
-let peer, link=null, invite=null, inviteUntil=0, retryTimer, autoTarget=lsget('last',''), lastManual=false, approved=false, connectedName='', pairing=false, pending=new Map(), queue=[], busy=false, paused=false, incomingBusy=0, selectedUrls=[], receivedUrls=[], receivedRecords=[], toastTimer, statsTimer, startTime=0, previousTick=0, previousBytes=0, speed=0, installEvent, dbPromise, storageOK=false, handshakeEpoch=0;
+let peer, link=null, invite=null, inviteUntil=0, retryTimer, autoTarget=lsget('last',''), lastManual=false, approved=false, connectedName='', pairing=false, pending=new Map(), queue=[], busy=false, paused=false, incomingBusy=0, selectedUrls=[], receivedRecords=[], toastTimer, statsTimer, startTime=0, previousTick=0, previousBytes=0, speed=0, installEvent, dbPromise, storageOK=false, handshakeEpoch=0;
 const notify=s=>{window.pushNotice?.(s);clearTimeout(toastTimer);$('toast').textContent=s;$('toast').hidden=false;toastTimer=setTimeout(()=>$('toast').hidden=true,4200)};
 function status(s,kind=''){ $('status').textContent=s;$('signal').className='signal '+kind;refresh(); }
 function setTheme(v){theme=v;document.documentElement.dataset.theme=v;$('theme').replaceChildren(window.uiIcon(v==='dark'?'sun':'moon'));$('theme').setAttribute('aria-label',v==='dark'?'Aydınlık moda geç':'Karanlık moda geç');document.querySelector('meta[name=theme-color]').content=v==='dark'?'#131512':'#f3f5ed';lsset('theme',v)}
@@ -404,13 +404,100 @@ async function sendAll(){if(busy||!approved||!queue.length)return;busy=true;paus
 async function refreshLibrary(){try{receivedRecords=(await records()).filter(r=>r.finished).sort((a,b)=>b.updated-a.updated);$('countBadge').textContent=receivedRecords.filter(r=>!r.deleted).length;if(!packing)$('zip').disabled=!receivedRecords.length;const v=$('filter').value;$('filter').replaceChildren(new Option('Tümü',''));for(const f of [...new Set([...lsget('folders',[]),...receivedRecords.map(r=>r.folder)])].sort())$('filter').append(new Option(f,f));$('filter').value=[...$('filter').options].some(o=>o.value===v)?v:'';$('libraryInfo').textContent=receivedRecords.filter(r=>!r.deleted).length+' dosya · '+fmt(receivedRecords.filter(r=>!r.deleted).reduce((s,r)=>s+r.size,0));if(!$('page-library').hidden)await renderLibrary()}catch(e){notify('Arşiv açılamadı: '+e.message)}}
 let libraryRender=0,packing=false;
 const picked=new Set(),visibleFiles=()=>window.orderLibrary(receivedRecords.filter(r=>(!$('filter').value||r.folder===$('filter').value)&&r.name.toLocaleLowerCase('tr').includes($('searchFiles').value.trim().toLocaleLowerCase('tr'))));
+let deletingSelection=false;
+$('deletePicked').onclick=async()=>{
+ if(packing||deletingSelection)return;
+ const list=visibleFiles().filter(r=>picked.has(r.key)),bin=$('scope').value==='bin',n=list.length;
+ const en=document.documentElement.lang==='en';
+ if(!n||!confirm(en?(bin?'Permanently delete '+n+' selected files? This cannot be undone.':'Move '+n+' selected files to Trash?'):
+   'Seçilen '+n+' dosya '+(bin?'kalıcı olarak silinsin mi? Bu işlem geri alınamaz.':'çöp kutusuna taşınsın mı?')))return;
+ deletingSelection=true;selectionUI();$('page-library').inert=true;
+ let failed=0;
+ try{
+  for(const r of list){
+   try{
+    if(bin){await removeRecord(r);covers.delete(r.key)}
+    else await window.modifyFile(r,{deleted:true});
+    picked.delete(r.key);
+    if($('completeName').textContent===r.name)clearCompletion()
+   }catch{failed++}
+  }
+  await refreshLibrary();
+  notify(failed?(en?failed+' files could not be deleted.':failed+' dosya silinemedi.'):
+   en?(bin?'Deleted permanently.':'Moved to Trash.'):(bin?'Kalıcı olarak silindi.':'Çöp kutusuna taşındı.'))
+ }finally{deletingSelection=false;$('page-library').inert=false;selectionUI()}
+};
+
+// Decode only near the viewport, retaining small posters instead of full media.
+const covers=new Map(),coverQueue=[];
+let coverJobs=0,coverObserver;
+async function poster(blob,video){
+ const media=video?document.createElement('video'):new Image(),src=URL.createObjectURL(blob);
+ let timer;
+ try{
+  if(video){
+   media.muted=true;media.playsInline=true;media.preload='auto';
+   await new Promise((resolve,reject)=>{
+    timer=setTimeout(reject,8000);media.onerror=reject;
+    media.onloadedmetadata=()=>{if(media.duration>.1)media.currentTime=Math.min(1,media.duration*.15)};
+    media.onseeked=resolve;media.onloadeddata=()=>{if(!media.seeking)resolve()};media.src=src
+   })
+  }else{media.src=src;await media.decode()}
+  const w=video?media.videoWidth:media.naturalWidth,h=video?media.videoHeight:media.naturalHeight;
+  if(!w||!h)throw Error();
+  const canvas=document.createElement('canvas'),scale=Math.min(1,600/Math.max(w,h));
+  canvas.width=Math.max(1,Math.round(w*scale));canvas.height=Math.max(1,Math.round(h*scale));
+  canvas.getContext('2d').drawImage(media,0,0,canvas.width,canvas.height);
+  return await new Promise(resolve=>canvas.toBlob(resolve,'image/webp',.83))
+ }finally{
+  clearTimeout(timer);URL.revokeObjectURL(src);
+  if(video){media.onerror=media.onloadedmetadata=media.onloadeddata=media.onseeked=null;media.removeAttribute('src');media.load()}
+ }
+}
+async function fillCover({r,thumb,epoch,video}){
+ if(epoch!==libraryRender)return;
+ let small=covers.get(r.key);
+ if(!small){
+  const data=await getBlob(r);
+  if(epoch!==libraryRender)return;
+  try{small=await poster(data,video)}
+  catch(err){
+   if(!/\.hei[cf]$/i.test(r.name)&&!/^image\/hei[cf]/.test(r.type))throw err;
+   const jpg=await (await loadHeic())({blob:data,toType:'image/jpeg',quality:.8});
+   small=await poster(Array.isArray(jpg)?jpg[0]:jpg,false)
+  }
+  if(epoch!==libraryRender||!small)return;
+  if(covers.size>=96)covers.delete(covers.keys().next().value);
+  covers.set(r.key,small)
+ }
+ const img=new Image(),url=URL.createObjectURL(small);
+ img.alt=r.name;img.onload=()=>{URL.revokeObjectURL(url);thumb.querySelector('.file-placeholder')?.remove();img.className='ready'};
+ img.onerror=()=>{URL.revokeObjectURL(url);img.remove()};thumb.append(img);img.src=url
+}
+function pumpCovers(){
+ while(coverJobs<2&&coverQueue.length){
+  coverJobs++;fillCover(coverQueue.shift()).catch(()=>{}).finally(()=>{coverJobs--;pumpCovers()})
+ }
+}
+function resetCovers(){
+ coverObserver?.disconnect();coverQueue.length=0;
+ coverObserver=new IntersectionObserver(entries=>{
+  for(const item of entries)if(item.isIntersecting&&item.target.cover){
+   coverObserver.unobserve(item.target);coverQueue.push(item.target.cover);delete item.target.cover
+  }
+  pumpCovers()
+ },{rootMargin:'240px'})
+}
+
 function selectionUI(){
  const files=visibleFiles(),shown=new Set(files.map(r=>r.key));
  for(const key of picked)if(!shown.has(key))picked.delete(key);
  const n=picked.size,total=files.filter(r=>picked.has(r.key)).reduce((s,r)=>s+r.size,0);
  $('selectBar').hidden=!files.length;$('selectAll').checked=n>0&&n===files.length;$('selectAll').indeterminate=n>0&&n<files.length;
  $('resetSelection').hidden=!n;$('selectionInfo').textContent=n?n+' seçildi · '+fmt(total):files.length+' dosya';
- if(!packing){$('zip').disabled=!files.length;window.iconLabel($('zip'),'download',n?'Seçilenleri indir ('+n+')':'Tümünü ZIP indir')}
+ $('deletePicked').hidden=!n;$('deletePicked').disabled=packing||deletingSelection;
+ if(n)window.iconLabel($('deletePicked'),'trash',($('scope').value==='bin'?'Kalıcı olarak sil':'Seçilenleri sil')+' ('+n+')');
+ if(!packing){$('zip').disabled=!files.length||deletingSelection;window.iconLabel($('zip'),'download',n?'Seçilenleri indir ('+n+')':'Tümünü ZIP indir')}
  for(const input of $('received').querySelectorAll('.file-pick input')){input.checked=picked.has(input.value);input.closest('.file-card').classList.toggle('picked',input.checked)}
 }
 $('selectAll').onchange=e=>{picked.clear();if(e.target.checked)for(const r of visibleFiles())picked.add(r.key);selectionUI()};
@@ -418,15 +505,19 @@ $('resetSelection').onclick=()=>{picked.clear();selectionUI()};
 
 function fileKind(r){return r.type?.startsWith('image/')||/\.(heic|heif|jpg|jpeg|png|webp|gif)$/i.test(r.name)?['image','Fotoğraf']:r.type?.startsWith('video/')||/\.(mp4|mov|mkv|webm)$/i.test(r.name)?['video','Video']:r.type?.startsWith('audio/')?['audio','Ses']:r.type==='application/pdf'?['pdf','PDF']:/\.(zip|rar|7z|tar|gz)$/i.test(r.name)?['archive','Arşiv']:['file','Dosya']}
 function iconButton(label,icon,cl,fn){const b=btn(label,cl,fn);window.iconLabel(b,icon,label);b.setAttribute('aria-label',label);b.title=label;return b}
-async function renderLibrary(){const epoch=++libraryRender;receivedUrls.forEach(URL.revokeObjectURL);receivedUrls=[];$('received').replaceChildren();const list=visibleFiles();$('filesEmpty').hidden=list.length>0;selectionUI();
+async function renderLibrary(){const epoch=++libraryRender;resetCovers();$('received').replaceChildren();const list=visibleFiles();$('filesEmpty').hidden=list.length>0;selectionUI();
  for(const r of list){if(epoch!==libraryRender)return;
   const [icon,kind]=fileKind(r),card=element('article','file-card'),thumb=element('div','file-thumb'),placeholder=element('div','file-placeholder');
   thumb.dataset.kind=icon;thumb.onclick=()=>viewRecord(r);placeholder.append(window.uiIcon(icon),element('span','',kind));thumb.append(placeholder);
   const tag=element('span','file-type-tag',r.name.includes('.')?r.name.split('.').pop().slice(0,8).toUpperCase():kind);thumb.append(tag);
   const title=element('strong','file-name',r.name);title.title=r.name;const details=element('div','file-details');details.append(title,element('small','file-meta',(r.temporary?'Geçici':r.folder)+' · '+fmt(r.size)));
   const controls=element('div','file-actions');const open=iconButton('Aç',icon,'file-tool',()=>viewRecord(r)),del=iconButton('Sil','trash','file-tool file-delete',async()=>{if(!r.deleted||confirm(r.name+' kalıcı olarak silinsin mi?')){try{if(r.deleted)await removeRecord(r);else await window.modifyFile(r,{deleted:true});if($('completeName').textContent===r.name)clearCompletion();await refreshLibrary()}catch(e){notify(e.message)}}});
-  controls.append(iconButton('İndir','download','file-download',()=>download(r)),open,del);const select=element('label','file-pick'),check=element('input');check.type='checkbox';check.value=r.key;check.setAttribute('aria-label',r.name+' seç');check.checked=picked.has(r.key);card.classList.toggle('picked',check.checked);check.onchange=()=>{if(check.checked)picked.add(r.key);else picked.delete(r.key);selectionUI()};select.append(check);card.append(thumb,select,details,controls);window.fileTools(card,r);$('received').append(card);
-  if(r.type.startsWith('image/')&&r.size<=15*1024**2&&!/\.hei[cf]$/i.test(r.name)){try{const blob=await getBlob(r);if(epoch!==libraryRender)return;const uri=URL.createObjectURL(blob);receivedUrls.push(uri);const im=element('img');im.alt=r.name;im.decoding='async';im.onload=()=>{if(epoch===libraryRender){placeholder.remove();im.classList.add('ready')}};im.onerror=()=>im.remove();thumb.append(im);im.src=uri}catch{}}
+  controls.append(iconButton('İndir','download','file-download',()=>download(r)),open,del);const select=element('label','file-pick'),check=element('input');check.type='checkbox';check.value=r.key;check.setAttribute('aria-label',r.name+' seç');check.checked=picked.has(r.key);card.classList.toggle('picked',check.checked);check.onchange=()=>{if(check.checked)picked.add(r.key);else picked.delete(r.key);selectionUI()};select.append(check);card.append(select,details,thumb,controls);window.fileTools(card,r);$('received').append(card);
+  thumb.tabIndex=0;thumb.setAttribute('role','button');thumb.setAttribute('aria-label',r.name);
+  thumb.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();thumb.click()}};
+  if((icon==='image'&&r.size<=64*1024**2)||(icon==='video'&&r.size<=500*1024**2)){
+   thumb.cover={r,thumb,epoch,video:icon==='video'};coverObserver.observe(thumb)
+  }
  }
 }
 let viewerUrl,currentRecord;
@@ -436,7 +527,7 @@ async function viewRecord(r){try{
  if(r.size>500*1024**2){notify('Büyük video/dosya: ön izleme yerine indir.');return}closeView();currentRecord=r;let b=await getBlob(r);if(/\.hei[cf]$/i.test(r.name)||/^image\/hei[cf]/i.test(r.type)){notify('HEIC ön izlemesi hazırlanıyor');let v=await (await loadHeic())({blob:b,toType:'image/jpeg'});b=Array.isArray(v)?v[0]:v}viewerUrl=URL.createObjectURL(b);let media;if(b.type==='application/pdf'||/\.pdf$/i.test(r.name)){
   media=element('object');media.type='application/pdf';media.title=r.name;media.textContent='PDF ön izleme desteklenmiyor. İndirerek açabilirsin.';URL.revokeObjectURL(viewerUrl);viewerUrl=URL.createObjectURL(new Blob([b],{type:'application/pdf'}));media.data=viewerUrl
  }else if(b.type.startsWith('audio/')||/\.(mp3|wav|m4a|ogg|aac|flac)$/i.test(r.name)){media=element('audio');media.controls=true;media.src=viewerUrl}
- else if(b.type.startsWith('image/')){media=element('img');media.alt=r.name;media.src=viewerUrl}else if(b.type.startsWith('video/')){media=element('video');media.controls=true;media.playsInline=true;media.src=viewerUrl}else if(r.name.endsWith('.txt')&&r.size<300000){media=element('div');const text=await b.text();media.append(element('pre','',text),btn('Kopyala','secondary',()=>copy(text)))}else{media=element('p','','Bu dosya türü ön izlenemiyor. İndirerek açabilirsin.')}$('viewerName').textContent=r.name;$('viewerMedia').append(media);$('viewer').showModal()}catch(e){notify('Ön izleme başarısız: '+e.message)}}
+ else if(fileKind(r)[0]==='image'){media=element('img');media.alt=r.name;media.src=viewerUrl}else if(fileKind(r)[0]==='video'){media=element('video');media.controls=true;media.playsInline=true;media.src=viewerUrl}else if(r.name.endsWith('.txt')&&r.size<300000){media=element('div');const text=await b.text();media.append(element('pre','',text),btn('Kopyala','secondary',()=>copy(text)))}else{media=element('p','','Bu dosya türü ön izlenemiyor. İndirerek açabilirsin.')}$('viewerName').textContent=r.name;$('viewerMedia').append(media);$('viewer').showModal()}catch(e){notify('Ön izleme başarısız: '+e.message)}}
 function saveBlob(blob,name){const a=element('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),120000)}
 async function download(r){try{
  if(quickFile?.key===r.key&&quickFile.blob.size===r.size){saveBlob(quickFile.blob,r.name);return}
@@ -464,7 +555,7 @@ async function downloadZip(){
  if(!list.length)return;
  if(picked.size===1)return download(list[0]);
  if(list.length>65535||list.reduce((s,r)=>s+r.size,0)>MAX_ZIP){notify('ZIP için 2 GB sınırı. Daha az dosya seç.');return}
- packing=true;$('zip').disabled=true;
+ packing=true;$('zip').disabled=true;selectionUI();
  try{
   const files=[],names=new Set();
   for(const r of list){

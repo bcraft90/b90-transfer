@@ -208,6 +208,8 @@ Dosyalar hazır ve yerel arşive kaydedildi.|Files saved to your local archive.
 Aktarım tamamlandı. Dosyaları indir.|Transfer complete. Download your files.
 Paylaşım bağlantısı hazır. Linki istediğin kişiye gönder.|Your link is ready to share.
 Temayı değiştir|Change theme
+Seçilenleri sil|Delete selected
+Kalıcı olarak sil|Delete permanently
 Seçilenleri indir|Download selected
 ZIP hazırla|Prepare ZIP`;
 const additional=`Hesap ve güvenlik|Account & security
