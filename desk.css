@@ -83,3 +83,15 @@ footer{flex-wrap:wrap;gap:10px}
 #scanVideo{width:100%;height:min(47dvh,365px);object-fit:cover;display:block}
 .scanView:after{content:"";position:absolute;inset:12%;border:2px solid #d1ff36;border-radius:16px;box-shadow:0 0 0 300px #08091055}
 #scanMessage{margin:12px 0;font-size:14px}
+#viewer:has(.zipOpen){max-width:830px;max-height:92dvh;overflow:auto}
+#viewerMedia.zipOpen{display:block;text-align:left;min-width:0}
+.zipItems{max-height:43dvh;overflow:auto;margin:12px 0 20px}
+.zipActions,.zipRow{display:flex;align-items:center;gap:10px}
+.zipRow{padding:13px 2px;border-bottom:1px solid var(--line)}
+.zipRow>div,.zipActions input{flex:1;min-width:0;overflow-wrap:anywhere}
+.zipRow small{display:block;color:var(--muted)}
+.zipRow button,.zipActions button{width:auto;flex:none;margin:0}
+.zipPreview iframe,.zipPreview audio{width:100%;border:0}
+.zipPreview iframe{height:38dvh}
+#viewerMedia .zipPreview img,#viewerMedia .zipPreview video{max-height:37dvh}
+@media(max-width:550px){#viewer:has(.zipOpen){padding:14px}.zipRow,.zipActions{gap:6px}.zipRow button,.zipActions button{padding:9px 8px;font-size:13px}.zipRow strong{font-size:13px}}

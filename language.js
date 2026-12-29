@@ -89,6 +89,15 @@ Tümünü al|Receive all
 Bağlantı servisi başlatılıyor…|Connecting…
 İki cihazda da uygulama açık olmalı.|Keep the app open on both devices.
 Ayır|Disconnect
+Yeniden bağlan|Reconnect
+Çıkar|Extract
+Çıkarıldı|Extracted
+Tümünü çıkar|Extract all
+Arşivde ara|Search archive
+ZIP okunuyor…|Reading ZIP…
+ZIP’i indir|Download ZIP
+Ön izlemeyi kapat|Close preview
+Daha fazla|Show more
 QR oluştur|Show QR
 QR okut|Scan QR
 Galeriden seç|Choose image

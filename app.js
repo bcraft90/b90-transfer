@@ -51,7 +51,10 @@ function foreground(){
  if(document.hidden)return;
  backgroundAt=0;foregroundAt=Date.now();pageSignal(link);
  if(busy||link?.b90Incoming)keepScreen();
- if(peer?.disconnected&&!peer.destroyed)try{peer.reconnect()}catch{}
+ retryRound=0;restoreSignal();
+ if(approved)probe(link);
+ else if(pairing&&link&&!link.open&&Date.now()-link.startedAt>12000)disconnect(false);
+ else if(!link&&!retryDirect)scheduleRetry();
  if(!link&&retryDirect&&auto&&!lastManual&&peer?.open&&trusted[retryDirect.id]?.secret===retryDirect.trust){
   clearTimeout(retryTimer);connectTo(retryDirect.id,retryDirect.trust,true)
  }
@@ -134,7 +137,7 @@ function element(tag,cl,text){const e=document.createElement(tag);if(cl)e.classN
 function btn(text,cl,fn){const b=element('button',cl,text);b.onclick=fn;return b}
 function renderHistory(){$('historyList').replaceChildren();$('historyEmpty').hidden=history.length>0;for(const h of history){const row=element('div','list-row'),body=element('div');body.append(element('strong','',(h.direction==='in'?'↓ ':'↑ ')+h.filename),element('small','',new Date(h.time).toLocaleString('tr-TR')+' · '+h.device+' · '+h.folder));row.append(body,element('small','',fmt(h.amount)));$('historyList').append(row)}}
 async function storageInfo(){try{const e=await navigator.storage?.estimate();const r=await records();$('storage').textContent=r.length+' dosya kaydı · '+fmt(r.reduce((s,x)=>s+x.offset,0))+' yerel dosya verisi'+(e?.quota?' · Tarayıcı kotası yaklaşık '+fmt(e.quota):'')}catch{$('storage').textContent='Yerel depolama kullanılamıyor.'}}
-function renderTrusted(){for(const container of [$('trustedList'),$('trustedQuick')]){container.replaceChildren();const entries=Object.entries(trusted).sort((a,b)=>Number(!!b[1].fav)-Number(!!a[1].fav));if(!entries.length){if(container.id==='trustedList')container.append(element('p','hint','Henüz güvenilir cihaz yok.'));continue}for(const [rid,v] of entries){const row=element('div','list-row'),box=element('div');box.append(element('strong','',v.name),element('small','',approved&&link?.peer===rid?'Bağlı':'Kayıtlı cihaz'));const connectBtn=btn('Bağlan','secondary compact',()=>connectTo(rid,v.secret,true));connectBtn.disabled=approved||pairing||!peer?.open;row.append(btn(v.fav?'★':'☆','quiet star4',()=>{v.fav=!v.fav;lsset('trusted',trusted);renderTrusted()}),box,connectBtn);row.firstChild.setAttribute('aria-label',v.fav?'Favorilerden kaldır':'Favorilere ekle');if(container.id==='trustedList')row.append(btn('Unut','quiet',()=>{delete trusted[rid];lsset('trusted',trusted);if(autoTarget===rid){autoTarget='';lsset('last','')}if(link?.peer===rid)disconnect(true);renderTrusted();notify('Cihaz unutuldu')}));container.append(row)}}}
+function renderTrusted(){for(const container of [$('trustedList'),$('trustedQuick')]){container.replaceChildren();const entries=Object.entries(trusted).sort((a,b)=>Number(!!b[1].fav)-Number(!!a[1].fav));if(!entries.length){if(container.id==='trustedList')container.append(element('p','hint','Henüz güvenilir cihaz yok.'));continue}for(const [rid,v] of entries){const row=element('div','list-row'),box=element('div');box.append(element('strong','',v.name),element('small','',approved&&link?.peer===rid?'Bağlı':'Kayıtlı cihaz'));const connectBtn=btn(link?.peer===rid?'Yeniden bağlan':'Bağlan','secondary compact',()=>retryDevice(rid));connectBtn.disabled=busy||!!(link&&link.peer!==rid);row.append(btn(v.fav?'★':'☆','quiet star4',()=>{v.fav=!v.fav;lsset('trusted',trusted);renderTrusted()}),box,connectBtn);row.firstChild.setAttribute('aria-label',v.fav?'Favorilerden kaldır':'Favorilere ekle');if(container.id==='trustedList')row.append(btn('Unut','quiet',()=>{delete trusted[rid];lsset('trusted',trusted);if(autoTarget===rid){autoTarget='';lsset('last','')}if(link?.peer===rid)disconnect(true);renderTrusted();notify('Cihaz unutuldu')}));container.append(row)}}}
 function rememberDevice(rid,n,secret){trusted[rid]={fav:!!trusted[rid]?.fav,name:cleanName(n,40),secret,lastSeen:Date.now()};lsset('trusted',trusted);autoTarget=rid;lsset('last',rid);renderTrusted()}
 function authText(sender,receiver,snonce,rnonce){return 'b90-v2|'+sender+'|'+receiver+'|'+snonce+'|'+rnonce}
 async function proof(secret,sender,receiver,snonce,rnonce){const key=await crypto.subtle.importKey('raw',encoder.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['sign']);return hex(await crypto.subtle.sign('HMAC',key,encoder.encode(authText(sender,receiver,snonce,rnonce))))}
@@ -146,21 +149,75 @@ async function copy(s){if(!s)throw Error('Önce QR oluştur');try{await navigato
 function requestApproval(remote){return new Promise(resolve=>{const dlg=$('permission');$('permissionText').textContent=remote+' bu cihaza bağlanmak istiyor.';$('remember').checked=true;let settled=false;const finish=(ok)=>{if(settled)return;settled=true;clearTimeout(timer);dlg.oncancel=null;dlg.onclose=null;const remember=$('remember').checked;dlg.close();resolve({ok,remember})};$('allow').onclick=()=>finish(true);$('deny').onclick=()=>finish(false);dlg.oncancel=e=>{e.preventDefault();finish(false)};dlg.onclose=()=>finish(false);const timer=setTimeout(()=>finish(false),60000);dlg.showModal()})}
 function wire(c,msg){if(c!==link||!c.open)throw Error('Bağlantı kesildi');c.send(msg)}
 function rejectPending(message){for(const v of pending.values()){clearTimeout(v.timer);v.reject(Error(message))}pending.clear()}
-function disconnect(manual=false){releaseScreen();if(link)link.quickParts=null;clearTimeout(connectDeadline);handshakeEpoch++;if(manual){retryDirect=null;lastManual=true;clearTimeout(retryTimer)}const c=link;link=null;approved=pairing=false;connectedName='';invalidStats();if(c)try{c.close()}catch{}rejectPending('Bağlantı kesildi');if($('permission').open)$('permission').close();status(peer?.open?'Cihaz bağlı değil':'Doğrudan bağlantı servisi bekleniyor');$('network').textContent='Paylaşım bağlantısı eşleştirme gerektirmez.';renderTrusted();if(!manual)scheduleRetry()}
-function scheduleRetry(){clearTimeout(retryTimer);if(auto&&!lastManual&&autoTarget&&trusted[autoTarget]&&peer?.open&&!link){retryTimer=setTimeout(()=>{if(!link&&peer?.open&&auto&&trusted[autoTarget])connectTo(autoTarget,trusted[autoTarget].secret,true)},id<autoTarget?4000:8500)}}
+function disconnect(manual=false){clearTimeout(probeTimer);if(manual){wanted='';retryRound=0}releaseScreen();if(link)link.quickParts=null;clearTimeout(connectDeadline);handshakeEpoch++;if(manual){retryDirect=null;lastManual=true;clearTimeout(retryTimer)}const c=link;link=null;approved=pairing=false;connectedName='';invalidStats();if(c)try{c.close()}catch{}rejectPending('Bağlantı kesildi');if($('permission').open)$('permission').close();status(peer?.open?'Cihaz bağlı değil':'Doğrudan bağlantı servisi bekleniyor');$('network').textContent='Paylaşım bağlantısı eşleştirme gerektirmez.';renderTrusted();if(!manual)scheduleRetry()}
+// Probe the approved channel on wake. An "open" channel can survive a page
+// freeze in JS even when the network route has already been discarded.
+let probeTimer,signalTimer,retryRound=0,wanted='',signalRefreshed=false;
+function stale(c){
+ const pc=c?.peerConnection;
+ return !c?.open||['failed','closed'].includes(pc?.connectionState)||['closing','closed'].includes(c?.dataChannel?.readyState)
+}
+function probe(c){
+ if(!c||link!==c||!approved||document.hidden||!navigator.onLine)return;
+ if(stale(c)){disconnect(false);return}
+ if(!c.canProbe||c.ping)return;
+ const key=random(8);c.ping=key;
+ try{wire(c,{kind:'ping',key})}catch{disconnect(false);return}
+ clearTimeout(probeTimer);
+ probeTimer=setTimeout(()=>{
+  if(link!==c||c.ping!==key)return;
+  c.ping=null;
+  if(document.hidden||Date.now()-c.lastRx<6000)return;
+  disconnect(false)
+ },6500)
+}
+function restoreSignal(){
+ if(document.hidden||!navigator.onLine)return;
+ if(peer?.open&&!peer.disconnected&&!peer.destroyed)return;
+ if(!peer||peer.destroyed){initPeer();return}
+ if(peer.disconnected)try{peer.reconnect()}catch{}
+ clearTimeout(signalTimer);
+ const old=peer;
+ signalTimer=setTimeout(()=>{
+  if(peer!==old||approved||pairing||document.hidden||!navigator.onLine||old.open&&!old.disconnected)return;
+  peer=null;try{old.destroy()}catch{}initPeer()
+ },6500)
+}
+function retryDevice(rid){
+ if(!trusted[rid]||busy||link&&link.peer!==rid)return;
+ if(approved&&link?.peer===rid&&link.b90Incoming&&!stale(link)&&Date.now()-link.lastRx<10000)return notify('Aktarım sürüyor.');
+ if(link)disconnect(false);
+ clearTimeout(retryTimer);lastManual=false;retryRound=0;signalRefreshed=false;wanted=rid;
+ if(!peer?.open||peer.disconnected||peer.destroyed){status('Bağlantı servisi bekleniyor');restoreSignal();return}
+ connectTo(rid,trusted[rid].secret,true)
+}
+function scheduleRetry(){
+ clearTimeout(retryTimer);
+ const rid=retryDirect?.id||wanted||autoTarget;
+ if(!auto||lastManual||!trusted[rid]||link||retryRound>=5)return;
+ const delay=Math.min(15000,1200*2**retryRound)+(id<rid?0:1300);
+ retryTimer=setTimeout(()=>{
+  if(link||lastManual||!auto||!trusted[rid]||document.hidden||!navigator.onLine)return;
+  if(!peer?.open||peer.disconnected){restoreSignal();return}
+  retryRound++;connectTo(rid,trusted[rid].secret,true)
+ },delay)
+}
+
 function connectTo(rid,secret,isTrusted=false){if(!peer?.open||approved||pairing||rid===id){notify('Bağlantı hazır değil veya cihaz zaten bağlı');return}lastManual=false;try{attach(peer.connect(rid,{reliable:true,serialization:'binary',metadata:{v:2}}),true,secret,isTrusted)}catch(e){status(e.message,'bad');scheduleRetry()}}
 function attach(c,initiator,secret,isTrusted=false){
  if(link||!/^b90-[a-f0-9]{24}$/.test(c.peer)){try{c.close()}catch{}return}
- link=c;linkInitiator=initiator;pairing=true;approved=false;const epoch=++handshakeEpoch, nonce=random(16);let remoteNonce='',remoteName='',stage='hello',shared=secret,keep=false;let chain=Promise.resolve();
- status('Cihazla bağlantı kuruluyor…');$('network').textContent='Diğer cihazı açık tut. Bağlantı kurulamazsa paylaşım bağlantısını kullan.';renderTrusted();connectDeadline=setTimeout(()=>{if(link===c&&!c.open){disconnect(true);status('Doğrudan bağlantı kurulamadı','bad');$('network').textContent='Paylaşım bağlantısı oluşturarak gönderebilirsin.';notify('Doğrudan bağlantı kurulamadı. Paylaşım bağlantısını kullan.')}},18000);const timeout=setTimeout(()=>{if(link===c&&!approved){notify('Eşleştirme tamamlanmadı. Paylaşım bağlantısını kullan.');disconnect(true)}},80000);
+ clearTimeout(retryTimer);link=c;c.startedAt=Date.now();linkInitiator=initiator;pairing=true;approved=false;const epoch=++handshakeEpoch, nonce=random(16);let remoteNonce='',remoteName='',stage='hello',shared=secret,keep=false;let chain=Promise.resolve();
+ status('Cihazla bağlantı kuruluyor…');$('network').textContent='Diğer cihazı açık tut. Bağlantı kurulamazsa paylaşım bağlantısını kullan.';renderTrusted();connectDeadline=setTimeout(()=>{if(link===c&&!c.open){disconnect(false);if(!signalRefreshed&&peer?.open&&trusted[c.peer]){signalRefreshed=true;try{peer.disconnect();restoreSignal()}catch{}}status('Doğrudan bağlantı kurulamadı','bad');$('network').textContent='Paylaşım bağlantısı oluşturarak gönderebilirsin.';notify('Doğrudan bağlantı kurulamadı. Paylaşım bağlantısını kullan.')}},18000);const timeout=setTimeout(()=>{if(link===c&&!approved){notify('Eşleştirme tamamlanmadı. Paylaşım bağlantısını kullan.');disconnect(false)}},80000);
  const fail=m=>{if(link!==c)return;clearTimeout(timeout);notify(m);disconnect(true)};
- const ready=()=>{if(link!==c||epoch!==handshakeEpoch)return;clearTimeout(timeout);clearTimeout(connectDeadline);approved=true;pairing=false;connectedName=remoteName;if(keep)rememberDevice(c.peer,remoteName,shared);invalidateInvite();status(remoteName+' bağlandı','good');$('network').textContent='Şifreli WebRTC bağlantısı';renderTrusted();startStats(c);c.remembered=keep;pageSignal(c);setTimeout(()=>resumeDirect(c),100);
+ const ready=()=>{if(link!==c||epoch!==handshakeEpoch)return;clearTimeout(timeout);clearTimeout(connectDeadline);approved=true;wanted='';retryRound=0;signalRefreshed=false;pairing=false;connectedName=remoteName;if(keep)rememberDevice(c.peer,remoteName,shared);invalidateInvite();status(remoteName+' bağlandı','good');$('network').textContent='Şifreli WebRTC bağlantısı';renderTrusted();startStats(c);c.remembered=keep;pageSignal(c);setTimeout(()=>resumeDirect(c),100);
  if(paused&&queue.length)setInfo('Bağlantı geri geldi. Devam etmek için gönder butonuna bas.');};
- c.on('open',()=>{clearTimeout(connectDeadline);status('Bağlantı onayı bekleniyor…');try{wire(c,{kind:'hello',v:2,nonce,name,wireFormat:'base64-v1',fastBatch:1,binaryBatch:1,lifecycle:1})}catch(e){fail(e.message)}});
+ c.on('open',()=>{if(link!==c||epoch!==handshakeEpoch)return;clearTimeout(connectDeadline);status('Bağlantı onayı bekleniyor…');try{wire(c,{kind:'hello',v:2,nonce,name,wireFormat:'base64-v1',fastBatch:1,binaryBatch:1,lifecycle:1,probe:1})}catch(e){fail(e.message)}});
  c.on('close',()=>{clearTimeout(timeout);if(link===c){notify('Cihaz bağlantısı kesildi');disconnect(false)}});c.on('error',e=>{clearTimeout(timeout);if(link===c){notify('Bağlantı hatası: '+(e.message||e));disconnect(false)}});
- c.on('data',d=>{chain=chain.then(async()=>{
+ c.on('data',d=>{c.lastRx=Date.now();chain=chain.then(async()=>{
   if(link!==c||epoch!==handshakeEpoch||!d||typeof d!=='object')return;
   if(approved){
+   if(d.kind==='ping'&&typeof d.key==='string'&&/^[a-f0-9]{16}$/.test(d.key)){wire(c,{kind:'pong',key:d.key});return}
+   if(d.kind==='pong'){if(c.ping===d.key){clearTimeout(probeTimer);c.ping=null}return}
    if(c.lifecycle&&d.kind==='visibility'){
     if(d.hidden===true){c.hiddenAt ||= Date.now()}
     else if(d.hidden===false){c.hiddenAt=0;foregroundAt=Date.now();setTimeout(()=>resumeDirect(c),250)}
@@ -169,7 +226,7 @@ function attach(c,initiator,secret,isTrusted=false){
    await handleData(c,d);return
   }
   if(d.kind==='hello'&&stage==='hello'&&d.v===2&&/^[a-f0-9]{32}$/.test(d.nonce)){
-    c.lifecycle=d.lifecycle===1;c.b90Base64=d.wireFormat==='base64-v1';c.b90Fast=d.fastBatch===1;c.b90Binary=c.b90Fast&&d.binaryBatch===1;remoteNonce=d.nonce;remoteName=cleanName(d.name,40);stage='proof';
+    c.canProbe=d.probe===1;c.lifecycle=d.lifecycle===1;c.b90Base64=d.wireFormat==='base64-v1';c.b90Fast=d.fastBatch===1;c.b90Binary=c.b90Fast&&d.binaryBatch===1;remoteNonce=d.nonce;remoteName=cleanName(d.name,40);stage='proof';
     if(initiator)wire(c,{kind:'proof',mac:await proof(shared,id,c.peer,nonce,remoteNonce)});
   }else if(d.kind==='proof'&&stage==='proof'&&typeof d.mac==='string'){
     if(initiator){if(d.mac!==await proof(shared,c.peer,id,remoteNonce,nonce))return fail('Cihaz kimliği doğrulanamadı');keep=d.remember===true;wire(c,{kind:'ready'});ready()}
@@ -188,10 +245,15 @@ function invalidStats(){clearInterval(statsTimer)}
 function startStats(c){invalidStats();const run=async()=>{try{const reports=await c.peerConnection.getStats();let pair;reports.forEach(r=>{if(r.type==='transport'&&r.selectedCandidatePairId)pair=reports.get(r.selectedCandidatePairId)});if(!pair)reports.forEach(r=>{if(r.type==='candidate-pair'&&r.nominated&&r.state==='succeeded')pair=r});if(link!==c||!pair)return;const local=reports.get(pair.localCandidateId),remote=reports.get(pair.remoteCandidateId);$('network').textContent=(local?.candidateType==='relay'||remote?.candidateType==='relay'?'Şifreli aktarıcı bağlantısı':local?.candidateType==='host'&&remote?.candidateType==='host'?'Doğrudan bağlantı · yerel aday':'Doğrudan WebRTC bağlantısı')+' · DTLS'}catch{}};run();statsTimer=setInterval(run,4000)}
 function pairFromHash(){if(new URLSearchParams(location.hash.slice(1)).get('request')==='1')chooseMode('direct');const p=new URLSearchParams(location.hash.slice(1)).get('pair');if(!p||!peer?.open)return false;try{const v=parsePair(p);historyReplace();if(!approved&&!pairing)connectTo(v.rid,v.secret);else notify('Önce mevcut bağlantıyı ayır')}catch(e){notify(e.message)}return true}
 window.addEventListener('hashchange',pairFromHash);
-function initPeer(){try{if(!window.Peer)throw Error('Bağlantı kütüphanesi yüklenemedi. İnterneti kontrol edip yenile.');peer=new Peer(id,{debug:0});peer.on('open',()=>{status('Cihaz bağlı değil');$('network').textContent='QR ile doğrudan aktarım hazır.';renderTrusted();if(!approved&&!pairFromHash()&&auto&&autoTarget&&trusted[autoTarget]){setTimeout(()=>{if(!link&&peer?.open&&trusted[autoTarget])connectTo(autoTarget,trusted[autoTarget].secret,true)},id<autoTarget?400:1800)}});
- peer.on('connection',c=>{try{if(c.metadata?.v!==2){c.close();notify('Diğer cihazda güncel B90 sürümünü aç');return}if(link&&!approved&&linkInitiator&&link.peer===c.peer&&id>c.peer){const old=link;link=null;pairing=false;handshakeEpoch++;try{old.close()}catch{}}attach(c,false)}catch(e){notify(e.message)}});
- peer.on('disconnected',()=>{if(!approved)status('Bağlantı servisi kesildi','bad');setTimeout(()=>{try{if(peer.disconnected&&!peer.destroyed)peer.reconnect()}catch{}},3000)});
- peer.on('error',e=>{if(e.type==='unavailable-id'&&peerRecovery<2){peerRecovery++;try{peer.destroy()}catch{};id='b90-'+random(12);try{sessionStorage.setItem('b90-tab-id',id)}catch{};setTimeout(initPeer,300);return}if(e.type==='unavailable-id'){status('Doğrudan bağlantı kullanılamıyor','bad');return}if(e.type==='peer-unavailable'){if(link&&!approved)disconnect(false);status('Diğer cihaz çevrimdışı','bad');$('network').textContent='Diğer cihazı aç veya paylaşım bağlantısını kullan.';scheduleRetry();return}notify('Bağlantı servisi: '+(e.message||e));if(!approved)status('Bağlantı servisi hatası','bad')})
+function initPeer(){try{if(!window.Peer)throw Error('Bağlantı kütüphanesi yüklenemedi. İnterneti kontrol edip yenile.');const instance=peer=new Peer(id,{debug:0});peer.on('open',()=>{
+  if(peer!==instance)return;clearTimeout(signalTimer);
+  if(approved||pairing){renderTrusted();return}
+  if(wanted&&trusted[wanted]&&!lastManual){connectTo(wanted,trusted[wanted].secret,true);return}
+  status('Cihaz bağlı değil');$('network').textContent='QR ile doğrudan aktarım hazır.';renderTrusted();if(!approved&&!pairFromHash()&&auto&&autoTarget&&trusted[autoTarget]){setTimeout(()=>{if(!link&&!lastManual&&auto&&peer?.open&&trusted[autoTarget])connectTo(autoTarget,trusted[autoTarget].secret,true)},id<autoTarget?400:1800)}});
+ peer.on('connection',c=>{try{if(peer!==instance||c.metadata?.v!==2){c.close();notify('Diğer cihazda güncel B90 sürümünü aç');return}if(approved&&link?.peer===c.peer&&trusted[c.peer]&&(stale(link)||(!busy&&!link.b90Incoming)||Date.now()-link.lastRx>10000))disconnect(false);
+ if(link&&!approved&&linkInitiator&&link.peer===c.peer&&id>c.peer){const old=link;link=null;pairing=false;handshakeEpoch++;try{old.close()}catch{}}attach(c,false)}catch(e){notify(e.message)}});
+ peer.on('disconnected',()=>{if(peer!==instance)return;if(!approved)status('Bağlantı servisi kesildi','bad');setTimeout(()=>{if(peer===instance)restoreSignal()},1300)});
+ peer.on('error',e=>{if(peer!==instance)return;if(e.type==='unavailable-id'&&peerRecovery<2){peerRecovery++;try{peer.destroy()}catch{};id='b90-'+random(12);try{sessionStorage.setItem('b90-tab-id',id)}catch{};setTimeout(initPeer,300);return}if(e.type==='unavailable-id'){status('Doğrudan bağlantı kullanılamıyor','bad');return}if(e.type==='peer-unavailable'){if(approved)return;if(link&&!approved)disconnect(false);status('Diğer cihaz çevrimdışı','bad');$('network').textContent='Diğer cihazı aç veya paylaşım bağlantısını kullan.';scheduleRetry();return}notify('Bağlantı servisi: '+(e.message||e));if(!approved)status('Bağlantı servisi hatası','bad')})
  }catch(e){status(e.message,'bad')}}
 function historyReplace(){window.history.replaceState(null,'',location.pathname+location.search)}
 // Do not let a stuck RTC queue spin forever. Count only actual drain as progress.
@@ -368,8 +430,10 @@ async function renderLibrary(){const epoch=++libraryRender;receivedUrls.forEach(
  }
 }
 let viewerUrl,currentRecord;
-function closeView(){if(viewerUrl){URL.revokeObjectURL(viewerUrl);viewerUrl=null}$('viewerMedia').replaceChildren();if($('viewer').open)$('viewer').close()}
-async function viewRecord(r){try{if(r.size>500*1024**2){notify('Büyük video/dosya: ön izleme yerine indir.');return}closeView();currentRecord=r;let b=await getBlob(r);if(/\.hei[cf]$/i.test(r.name)||/^image\/hei[cf]/i.test(r.type)){notify('HEIC ön izlemesi hazırlanıyor');let v=await (await loadHeic())({blob:b,toType:'image/jpeg'});b=Array.isArray(v)?v[0]:v}viewerUrl=URL.createObjectURL(b);let media;if(b.type==='application/pdf'||/\.pdf$/i.test(r.name)){
+function closeView(){window.stopArchive?.();if(viewerUrl){URL.revokeObjectURL(viewerUrl);viewerUrl=null}$('viewerMedia').replaceChildren();if($('viewer').open)$('viewer').close()}
+async function viewRecord(r){try{
+ if(/\.zip$/i.test(r.name)||r.type==='application/zip'){closeView();currentRecord=r;await window.openArchive(r);return}
+ if(r.size>500*1024**2){notify('Büyük video/dosya: ön izleme yerine indir.');return}closeView();currentRecord=r;let b=await getBlob(r);if(/\.hei[cf]$/i.test(r.name)||/^image\/hei[cf]/i.test(r.type)){notify('HEIC ön izlemesi hazırlanıyor');let v=await (await loadHeic())({blob:b,toType:'image/jpeg'});b=Array.isArray(v)?v[0]:v}viewerUrl=URL.createObjectURL(b);let media;if(b.type==='application/pdf'||/\.pdf$/i.test(r.name)){
   media=element('object');media.type='application/pdf';media.title=r.name;media.textContent='PDF ön izleme desteklenmiyor. İndirerek açabilirsin.';URL.revokeObjectURL(viewerUrl);viewerUrl=URL.createObjectURL(new Blob([b],{type:'application/pdf'}));media.data=viewerUrl
  }else if(b.type.startsWith('audio/')||/\.(mp3|wav|m4a|ogg|aac|flac)$/i.test(r.name)){media=element('audio');media.controls=true;media.src=viewerUrl}
  else if(b.type.startsWith('image/')){media=element('img');media.alt=r.name;media.src=viewerUrl}else if(b.type.startsWith('video/')){media=element('video');media.controls=true;media.playsInline=true;media.src=viewerUrl}else if(r.name.endsWith('.txt')&&r.size<300000){media=element('div');const text=await b.text();media.append(element('pre','',text),btn('Kopyala','secondary',()=>copy(text)))}else{media=element('p','','Bu dosya türü ön izlenemiyor. İndirerek açabilirsin.')}$('viewerName').textContent=r.name;$('viewerMedia').append(media);$('viewer').showModal()}catch(e){notify('Ön izleme başarısız: '+e.message)}}
